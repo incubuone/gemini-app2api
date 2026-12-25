@@ -2448,6 +2448,20 @@ td .subline { display: block; color: var(--muted); font-size: 11px; margin-top: 
 .filter-chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 18px; border-bottom: 1px solid var(--border); }
 .filter-chips button { font-size: 12px; min-height: 28px; padding: 3px 10px; }
 
+.request-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  padding: 9px 18px;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--surface-subtle, var(--surface));
+  border-bottom: 1px solid var(--border);
+}
+.request-summary-bar .summary-warn { color: var(--rose); font-weight: 560; }
+.request-summary-bar .summary-ok { color: var(--teal); font-weight: 560; }
+
 .empty {
   padding: 36px 20px;
   text-align: center;
@@ -3029,6 +3043,15 @@ dialog details > summary { cursor: pointer; min-height: 36px; display: list-item
 }
 
 @media (max-width: 380px) {
+  .topbar { padding: 6px 8px; gap: 6px 4px; }
+  .topbar > .brand .brand-mark { width: 24px; height: 24px; }
+  .topbar .toolbar { gap: 3px; min-width: 0; }
+  .topbar-github { padding: 4px 5px; gap: 3px; }
+  .topbar-github-star { display: none; }
+  .nav-more > summary { padding: 4px 6px; font-size: 11px; gap: 3px; }
+  .lang-switch { padding: 1px; gap: 1px; }
+  .lang-option { min-width: 21px; padding: 2px 4px; font-size: 11px; }
+  .topbar .icon-button { width: 28px; min-height: 28px; }
   .daily-filters { grid-template-columns: minmax(0,1fr); }
   .metrics { grid-template-columns: minmax(0,1fr); }
   .metric { border-right: 0; border-bottom: 1px solid var(--border); }

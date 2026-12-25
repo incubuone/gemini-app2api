@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { Accounts } from "../src/gateway/accounts.mjs";
 import { AccountPool } from "../src/gateway/pool.mjs";
 import { storeFor, syntheticProfile, fakeAccounts } from "./helpers/gateway-foundation-helpers.mjs";
+import { officialSub } from "./helpers/gateway-subscription-helpers.mjs";
 
 test("account refresh is deduplicated and secrets never appear in public list", async (t) => {
   const s = storeFor(t);

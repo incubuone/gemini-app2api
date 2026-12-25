@@ -19,6 +19,7 @@ import {
   date,
   duration,
   relativeTime,
+  formatResetCountdown,
   formatBytes,
   empty,
   definition,
@@ -101,7 +102,11 @@ function applyBulkJob(job) {
       for (const list of [S.accounts, S.overview?.accounts]) { const account = list?.find(a => a.id === result.accountId); if (account) account.quota = result.quota; }
       quotaRefreshErrors.delete(result.accountId);
     } else if (result.status === 'failed') {
-      quotaRefreshErrors.set(result.accountId, L('Could not get newer data.', '未能取得較新資料。'));
+      const code = typeof result.reason === 'string' && /^[A-Z0-9_]{1,64}$/.test(result.reason) ? result.reason : '';
+      quotaRefreshErrors.set(result.accountId, {
+        code,
+        message: code ? safeError({ code }) : L('Could not get newer data.', '未能取得較新資料。'),
+      });
     }
     if (['updated', 'missing', 'failed', 'skipped'].includes(result.status)) terminalCount++;
   }
@@ -187,7 +192,8 @@ function scheduleBulkPoll(epoch) {
 }
 
 const quotaPercentLabel = (q, row) => q.source === 'official' && q.provider === 'google-robin' && row.percentMeaning === 'used' ? L('Used', '已用') : L('Provider percentage (meaning unspecified)', '供應商百分比（未指明含義）');
-const quotaTimestampLabel = (q, row) => q.source === 'official' && q.provider === 'google-robin' && row.timestampMeaning === 'window_refresh' ? L('Usage window refreshes: ', '用量視窗更新時間：') : L('Google quota time: ', 'Google 配額時間：');
+const isUsageWindowRefresh = (q, row) => q.source === 'official' && q.provider === 'google-robin' && row.timestampMeaning === 'window_refresh';
+const quotaTimestampLabel = (q, row) => isUsageWindowRefresh(q, row) ? L('Usage window refreshes: ', '用量視窗更新時間：') : L('Google quota time: ', 'Google 配額時間：');
 const isQuotaRefreshError = id => quotaRefreshErrors.has(id) && quotaRefreshErrors.get(id)?.code !== 'QUOTA_REFRESH_THROTTLED';
 function orderedQuotaRows(rows) {
   if (!Array.isArray(rows) || rows.length <= 1) return Array.isArray(rows) ? [...rows] : [];
@@ -201,7 +207,10 @@ function quotaView(account, detailed = false) {
   return el('div', { class: 'overview-quota', 'data-quota': account.id },
     el('div', { class: 'overview-quota-head' }, el('strong', {}, L('Usage', '用量')), failed && el('span', { class: 'help' }, L('Update failed', '更新失敗'))),
     el('p', { class: 'help' }, known ? L('Raw provider values; not inferred remaining balances.', '供應商原始數值，不會推算為剩餘額度。') : L('No provider quota snapshot. Local counts remain separate.', '未有供應商配額快照。本地計數會分開顯示。')),
-    rows.map(row => el('div', { class: 'overview-quota-row' }, el('span', {}, row.label), el('strong', { class: 'number' }, `${quotaPercentLabel(q, row)}: ` + (finite(row.providerPercent) ? `${num(row.providerPercent)}%` : L('Not supplied', '未提供'))), finite(row.providerPercent) && el('div', { class: 'mini-bar', 'aria-hidden': 'true' }, el('span', { style: `width:${Math.max(0, Math.min(100, row.providerPercent))}%` })), el('small', { class: 'quota-time' }, quotaTimestampLabel(q, row), row.providerTimestamp ? el('time', { datetime: row.providerTimestamp, title: row.providerTimestamp }, date(row.providerTimestamp)) : '—'))),
+    rows.map(row => {
+      const cd = isUsageWindowRefresh(q, row) && row.providerTimestamp ? formatResetCountdown(row.providerTimestamp) : '';
+      return el('div', { class: 'overview-quota-row' }, el('span', {}, row.label), el('strong', { class: 'number' }, `${quotaPercentLabel(q, row)}: ` + (finite(row.providerPercent) ? `${num(row.providerPercent)}%` : L('Not supplied', '未提供'))), finite(row.providerPercent) && el('div', { class: 'mini-bar', 'aria-hidden': 'true' }, el('span', { style: `width:${Math.max(0, Math.min(100, row.providerPercent))}%` })), el('small', { class: 'quota-time' }, quotaTimestampLabel(q, row), row.providerTimestamp ? [cd && `${cd} (`, el('time', { datetime: row.providerTimestamp, title: row.providerTimestamp }, date(row.providerTimestamp)), cd && ')'] : '—'));
+    }),
     budgets.map((budget, index) => el('div', { class: 'overview-quota-row' }, el('span', {}, L(`Budget ${index + 1} · scope not supplied`, `額度 ${index + 1} · 未提供適用範圍`)), el('strong', { class: 'number' }, finite(budget.available) || finite(budget.max) ? `${finite(budget.available) ? num(budget.available) : '—'} / ${finite(budget.max) ? num(budget.max) : '—'}` : L('Not supplied', '未提供')), finite(budget.remainingPercent) && el('small', {}, L('Remaining: ', '剩餘：') + `${num(budget.remainingPercent)}%`))),
     known && !rows.length && !budgets.length && el('p', { class: 'help' }, L('Quota not supplied', '未提供額度')),
     el('small', { class: 'quota-time' }, q.updatedAt ? L('Observed ', '觀察時間 ') + date(q.updatedAt) : L('Observation time not supplied', '未提供觀察時間')),
@@ -225,7 +234,7 @@ function bulkResultView(a) {
   const result = S.bulkJob?.results?.find(r => r.accountId === a.id);
   if (!result) return null;
   const status = { queued: L('Waiting', '等候中'), running: L('Checking', '查詢中'), updated: L('Usage updated', '用量已更新'), missing: L('No new usage values supplied', '未提供新用量數值'), failed: L('Lookup failed; saved values kept where available', '查詢失敗；如有已儲存數值會保留'), skipped: L('Skipped', '已略過') }[result.status] || t('unknown');
-  const reason = { ACCOUNT_DISABLED: L('account disabled', '帳戶已停用'), ACCOUNT_LOGIN_REQUIRED: L('sign-in needed', '需要登入'), ACCOUNT_BUSY: L('account busy', '帳戶忙碌中'), QUOTA_REFRESH_THROTTLED: L('checked less than 30 seconds ago', '30 秒內已查詢'), QUOTA_SNAPSHOT_NEWER: L('newer saved usage kept', '保留較新用量') }[result.reason];
+  const reason = { ACCOUNT_DISABLED: L('account disabled', '帳戶已停用'), ACCOUNT_LOGIN_REQUIRED: L('sign-in needed', '需要登入'), ACCOUNT_BUSY: L('account busy', '帳戶忙碌中'), QUOTA_REFRESH_THROTTLED: L('checked less than 30 seconds ago', '30 秒內已查詢'), QUOTA_SNAPSHOT_NEWER: L('newer saved usage kept', '保留較新用量'), QUOTA_AUTH_REJECTED: L('quota lookup rejected (Workspace / managed accounts may not expose quota)', '配額查詢被拒（Workspace／受管帳戶可能不支援）', '配额查询被拒（Workspace／托管账号可能不支持）') }[result.reason];
   return el('p', { class: 'help', 'data-bulk-account-result': a.id }, L('Last Refresh all: ', '上次全部更新：'), status, reason ? ` · ${reason}` : '', result.reason && !reason && /^[A-Z0-9_]{1,64}$/.test(result.reason) ? ` · ${result.reason}` : '');
 }
 function accountRawRowIdentities(a) {
@@ -237,16 +246,23 @@ function accountRawRowIdentities(a) {
 function accountQuotaView(a) {
   const q = a.quota || {}, known = q.source === 'official', pending = quotaPending.has(a.id);
   const rows = orderedQuotaRows(q.usageRows).slice(0, 32), budgets = (q.budgets || []).slice(0, 32), refills = (q.refills || []).slice(0, 32);
-  const stamp = (label, value, attrs = {}) => el('span', { class: 'quota-time', ...attrs }, label, value ? el('time', { datetime: value, title: value }, date(value)) : '—');
+  const stamp = (label, value, attrs = {}, { countdown = false } = {}) => {
+    const cd = countdown && value ? formatResetCountdown(value) : '';
+    return el('span', { class: 'quota-time', ...attrs }, label, value ? [cd && `${cd} (`, el('time', { datetime: value, title: value }, date(value)), cd && ')'] : '—');
+  };
   const blocked = quotaRefreshBlockReason(a), hasData = rows.length > 0 || budgets.length > 0 || refills.length > 0;
   const quotaErr = quotaRefreshErrors.get(a.id);
   const throttled = quotaErr?.code === 'QUOTA_REFRESH_THROTTLED';
   const failed = q.status === 'error' || (Boolean(quotaErr) && !throttled);
+  const effectiveQuotaErrorCode = quotaErr?.code || q.errorCode || '';
+  const quotaLookupRejectedWithoutData = failed && !hasData && effectiveQuotaErrorCode === 'QUOTA_AUTH_REJECTED' && a.status === 'ready' && a.subscription?.status === 'ok';
   const observedAt = r => r.observedAt || r.updatedAt || q.usageUpdatedAt || q.updatedAt;
   const commonObservation = rows.length > 0 && rows.every(r => observedAt(r) === observedAt(rows[0]));
   const feedback = pending
     ? L('Updating usage…', '正在更新用量…')
     : throttled ? quotaErr.message
+    : quotaLookupRejectedWithoutData
+      ? L('Google rejected the quota lookup (GetUsageInfo). Google Workspace or managed accounts may not expose consumer quota windows, so chat may still work; if sign-in expired or chat also fails, reconnect this account. (QUOTA_AUTH_REJECTED)', 'Google 拒絕了配額查詢（GetUsageInfo）。Google Workspace 或受管帳戶可能不支援消費版配額視窗，對話仍可能正常；若登入已過期或對話亦失敗，請重新連接此帳戶。（QUOTA_AUTH_REJECTED）', 'Google 拒绝了配额查询（GetUsageInfo）。Google Workspace 或托管账号可能不支持消费版配额窗口，对话仍可能正常；若登录已过期或对话也失败，请重新连接此账号。（QUOTA_AUTH_REJECTED）')
     : failed ? L('Update failed. ', '更新失敗。') + (hasData ? L('Showing previous values. ', '顯示上次數字。') : L('No usage data yet. ', '尚未取得用量。')) + (quotaErr?.message || q.errorCode || 'QUOTA_ERROR')
     : q.status === 'missing' ? hasData ? L('No new values returned. Showing previous values.', '未取得新數字，顯示上次數字。') : L('No usage data returned.', '未取得用量資料。')
     : hasData ? '' : L('No usage data yet.', '尚未取得用量。');
@@ -257,7 +273,7 @@ function accountQuotaView(a) {
     el('div', { class: 'quota-tiles', 'aria-busy': String(pending) }, rows.map(r => el('div', { class: 'quota-tile', 'data-quota-usage': '' },
       el('h4', {}, r.label), el('span', { class: 'quota-time', 'data-quota-percent-meaning': '' }, quotaPercentLabel(q, r)), el('strong', { class: 'quota-value number', 'data-quota-percent': '' }, finite(r.providerPercent) ? `${num(r.providerPercent)}%` : L('Not supplied', '未提供')),
       finite(r.providerPercent) && el('div', { class: 'quota-bar', 'aria-hidden': true }, el('span', { style: `width:${Math.max(0, Math.min(100, r.providerPercent))}%` })),
-      stamp(quotaTimestampLabel(q, r), r.providerTimestamp, { 'data-quota-provider-time': '' }),
+      stamp(quotaTimestampLabel(q, r), r.providerTimestamp, { 'data-quota-provider-time': '' }, { countdown: isUsageWindowRefresh(q, r) }),
       !commonObservation && stamp(L('Display observed: ', '顯示值觀察時間：'), observedAt(r), { 'data-quota-observed': '' }))),
     budgets.map((b, i) => el('div', { class: 'quota-tile quota-budget', 'data-quota-budget': '' },
       el('h4', {}, L(`Budget ${i + 1} · scope not supplied`, `額度 ${i + 1} · 未提供適用範圍`)),
@@ -265,7 +281,7 @@ function accountQuotaView(a) {
       finite(b.remainingPercent) && el('span', {}, L('Remaining: ', '剩餘：') + `${num(b.remainingPercent)}%`),
       finite(b.providerPercent) && el('span', {}, L('Provider percentage (meaning unspecified): ', '供應商百分比（未指明含義）：') + `${num(b.providerPercent)}%`),
       b.unit != null && el('span', { class: 'quota-time' }, L('Provider unit code: ', '供應商單位代碼：') + b.unit),
-      b.refillAt && stamp(L('Next refill: ', '下次補充：'), b.refillAt), stamp(L('Budget observed: ', '額度觀察時間：'), q.budgetsUpdatedAt || q.budgetUpdatedAt || q.updatedAt))),
+      b.refillAt && stamp(L('Next refill: ', '下次補充：'), b.refillAt, {}, { countdown: true }), stamp(L('Budget observed: ', '額度觀察時間：'), q.budgetsUpdatedAt || q.budgetUpdatedAt || q.updatedAt))),
     !rows.length && !budgets.length && el('div', { class: 'quota-unavailable' }, el('strong', {}, L('Quota not supplied', '未提供額度')), el('p', {}, known ? L('Google returned no usage values.', 'Google 沒有回傳用量數值。') : L('No provider quota snapshot. Local activity is shown separately.', '尚無供應商配額資料。本地活動會分開顯示。')), !refills.length && el('span', { class: 'quota-time' }, L('Refill / reset time not supplied', '未提供補充／重置時間')))),
     el('div', { class: 'quota-feedback', 'data-quota-feedback': '', 'data-state': pending ? 'pending' : failed ? 'error' : 'snapshot', id: `quota-feedback-${a.id}`, tabindex: '-1', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' },
       el('p', {}, feedback), commonObservation && stamp(L('Display observed: ', '顯示值觀察時間：'), observedAt(rows[0]), { 'data-quota-observed': '' })),
@@ -275,7 +291,7 @@ function accountQuotaView(a) {
       el('p', {}, L('Missing values stay unknown. Refresh only queries this account; no model response is generated.', '未提供的數值會保持未知。更新只查詢此帳戶，不會生成模型回應。')),
       stamp(L('Last attempt: ', '上次查詢：'), q.lastAttemptAt), el('span', { class: 'quota-time' }, L('Source: ', '來源：') + (q.source || 'unknown')),
       !refills.length && !budgets.some(b => b.refillAt) && !rows.some(r => r.providerTimestamp) && el('p', {}, L('Refill / reset time not supplied', '未提供補充／重置時間')),
-      refills.map(r => el('div', {}, stamp(L('Next refill: ', '下次補充：'), r.refillAt), (r.action != null || r.featureMode != null) && mono(`action ${r.action ?? '—'} · feature ${r.featureMode ?? '—'}`))),
+      refills.map(r => el('div', {}, stamp(L('Next refill: ', '下次補充：'), r.refillAt, {}, { countdown: true }), (r.action != null || r.featureMode != null) && mono(`action ${r.action ?? '—'} · feature ${r.featureMode ?? '—'}`))),
       rows.filter(r => r.helpItems?.length).map(r => el('div', {}, el('strong', {}, r.helpTitle || r.label), r.helpItems.map(h => el('p', {}, el('strong', {}, h.label + ': '), h.description)))))));
 }
 async function refreshAccountQuota(account) {

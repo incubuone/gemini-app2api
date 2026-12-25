@@ -4,7 +4,7 @@ import { createImageBlobCache } from '../../src/gateway/image-upload.mjs';
 import { NativeDirectProvider as DefaultNativeDirectProvider } from '../../src/native-provider.mjs';
 import { TOOL_ERRORS, automaticRecoveryKind as defaultAutomaticRecoveryKind } from '../../src/gateway/automatic-recovery.mjs';
 import { canCompleteInterruptedOutput } from '../../src/gateway/output-recovery.mjs';
-import { ContinuationCache } from '../../src/gateway/continuation-cache.mjs';
+import { ContinuationCache, resolvePrefixCacheTtlEnv } from '../../src/gateway/continuation-cache.mjs';
 import {
   PLUGIN_PRE_OUTPUT_CONTINUATION_FALLBACK_CODES,
   continuationProviderOptions,
@@ -18,10 +18,10 @@ import { CANONICAL_PROMPT_CHARS, normalizeChatRequest } from '../../src/openai-c
 import { buildChatPayload as defaultBuildChatPayload } from './transcript.js';
 import { estimateUsage as defaultEstimateUsage, measurePromptImagePayload } from '../../src/openai-usage.mjs';
 import {
-  contentChars,
   defaultCreateAssistantMessageEventStream,
   formatFriendlyError,
   formatPartialUsage,
+  promptPayloadChars,
 } from './stream-support.js';
 import {
   createDispatchAuthManager,
@@ -149,10 +149,12 @@ export function createGeminiStreamHandler({
         Boolean(getActiveContinuationCache()?.hasActiveConversation(accountId, convId)),
     });
 
+  const prefixCacheTtl = resolvePrefixCacheTtlEnv(env);
   const getContinuationCache = () => {
     if (providedContinuationCache) return providedContinuationCache;
     if (!ownedContinuationCache) {
       ownedContinuationCache = new ContinuationCache({
+        ...prefixCacheTtl,
         onRetire: ({ accountId, conversationId }) => {
           if (accountId) seenAccountIds.add(accountId);
           autoCleanup.enqueue(accountId, conversationId);
@@ -262,9 +264,7 @@ export function createGeminiStreamHandler({
           toToolDeclaration,
           simple,
         }));
-        promptChars = Array.isArray(body?.messages)
-          ? body.messages.reduce((n, m) => n + contentChars(m?.content), 0)
-          : 0;
+        promptChars = promptPayloadChars(body);
         ({ imageCount } = measurePromptImagePayload(body));
 
         let canonical = null;

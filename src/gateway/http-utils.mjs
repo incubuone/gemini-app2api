@@ -210,6 +210,7 @@ export function errorPayload(error) {
         : code === 'PROMPT_SIZE_LIMIT' ? 'PROMPT_SIZE_LIMIT: Request exceeds the context window prompt size limit (context_length_exceeded). Compact conversation history or raise maxPromptBytes in gateway settings.'
         : code === 'REQUEST_TOO_LARGE' ? 'REQUEST_TOO_LARGE: Request exceeds the context window payload limit (context_length_exceeded). Compact conversation history or reduce request size.'
         : code === 'MODEL_DOWNGRADE_REJECTED' ? 'MODEL_DOWNGRADE_REJECTED: upstream downgraded the requested model (check account plan eligibility and ensure Gemini Apps Activity / History is enabled on the Google account).'
+        : code === 'QUOTA_AUTH_REJECTED' ? 'QUOTA_AUTH_REJECTED: Google rejected the consumer quota lookup (GetUsageInfo). Google Workspace or managed accounts may not expose consumer quota windows, so chat may still work; if sign-in expired or chat also fails, reconnect the account.'
         : unsupportedNativeTool ? `${code}: ${formatUnsupportedNativeToolGuidance('gateway', { nativeToolTurn: error?.nativeToolTurn === true })}`
         : code === 'NATIVE_YOUTUBE_DISABLED' ? 'NATIVE_YOUTUBE_DISABLED: Native YouTube analysis is disabled in gateway settings. Enable nativeYoutubeEnabled in Admin Settings, set GATEWAY_NATIVE_YOUTUBE=1, or run gemini-gateway native-youtube on.'
         : code === 'NATIVE_YOUTUBE_URL_REQUIRED' ? 'NATIVE_YOUTUBE_URL_REQUIRED: native_youtube requests must include a public YouTube video URL (youtube.com/watch?v=..., youtu.be/..., youtube.com/shorts/..., or youtube.com/live/...).'
@@ -359,7 +360,8 @@ export function validateRequestTarget(req, origin, normalizedProbeHosts) {
     req.url.startsWith("//") ||
     req.url.includes("\\") ||
     req.url.includes("#") ||
-    /%(?![0-9A-Fa-f]{2})|%00|[\u0000-\u001f\u007f]/.test(req.url)
+    /%(?![0-9A-Fa-f]{2})|%00|[\u0000-\u001f\u007f]/.test(req.url) ||
+    /(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(req.url.split("?", 1)[0])
   )
     throw fault("ENDPOINT_NOT_FOUND", 404);
   const expected = new URL(origin);
@@ -392,7 +394,11 @@ export function validateRequestTarget(req, origin, normalizedProbeHosts) {
       : [expected.origin],
   );
   const p = url.pathname;
-  const isApiRoute = p.startsWith("/v1/") || p === "/mcp";
+  const isApiRoute =
+    p.startsWith("/v1/") ||
+    p === "/v1beta/models" ||
+    p.startsWith("/v1beta/models/") ||
+    p === "/mcp";
   const isProbeRoute =
     req.method === "GET" && (p === "/health" || p === "/ready");
   if (isProbeRoute) {
@@ -427,5 +433,102 @@ export function writeErrorResponse(res, error) {
       : 500;
   const extraHeaders = errorResponseHeaders(error, status);
   if (!res.headersSent) json(res, errorPayload(error), status, extraHeaders);
+  else res.end();
+}
+
+export function isAnthropicMessagesPath(rawUrl) {
+  if (typeof rawUrl !== "string") return false;
+  const cut = rawUrl.search(/[?#]/);
+  const pathname = cut >= 0 ? rawUrl.slice(0, cut) : rawUrl;
+  return pathname === "/v1/messages" || pathname.startsWith("/v1/messages/");
+}
+
+export function anthropicErrorType(error, status) {
+  if (status === 401) return "authentication_error";
+  if (status === 403) return "permission_error";
+  if (status === 404) return "not_found_error";
+  if (status === 413) return "request_too_large";
+  if (status === 429) return "rate_limit_error";
+  if (status === 503 || status === 529) return "overloaded_error";
+  if (status >= 500 || error?.terminalNoOutput === true) return "api_error";
+  return "invalid_request_error";
+}
+
+export function anthropicErrorPayload(error, status) {
+  const effectiveStatus =
+    Number.isInteger(status) && status >= 400 && status <= 599
+      ? status
+      : Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599
+        ? error.status
+        : 500;
+  const base = errorPayload(error).error;
+  return {
+    type: "error",
+    error: {
+      type: anthropicErrorType(error, effectiveStatus),
+      message: base.message,
+    },
+  };
+}
+
+export function writeAnthropicErrorResponse(res, error) {
+  if (res.destroyed || res.writableEnded) return;
+  const status =
+    Number.isInteger(error?.status) &&
+    error.status >= 400 &&
+    error.status <= 599
+      ? error.status
+      : 500;
+  const extraHeaders = errorResponseHeaders(error, status);
+  if (!res.headersSent) json(res, anthropicErrorPayload(error, status), status, extraHeaders);
+  else res.end();
+}
+
+export function isGeminiApiPath(rawUrl) {
+  if (typeof rawUrl !== "string") return false;
+  const cut = rawUrl.search(/[?#]/);
+  const pathname = cut >= 0 ? rawUrl.slice(0, cut) : rawUrl;
+  return pathname === "/v1beta" || pathname.startsWith("/v1beta/");
+}
+
+export function geminiErrorStatus(error, status) {
+  if (status === 401) return "UNAUTHENTICATED";
+  if (status === 403) return "PERMISSION_DENIED";
+  if (status === 404) return "NOT_FOUND";
+  if (status === 412) return "FAILED_PRECONDITION";
+  if (status === 429) return "RESOURCE_EXHAUSTED";
+  if (status === 503 || status === 529) return "UNAVAILABLE";
+  if (status === 504) return "DEADLINE_EXCEEDED";
+  if (status >= 500 || error?.terminalNoOutput === true) return "INTERNAL";
+  return "INVALID_ARGUMENT";
+}
+
+export function geminiErrorPayload(error, status) {
+  const effectiveStatus =
+    Number.isInteger(status) && status >= 400 && status <= 599
+      ? status
+      : Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599
+        ? error.status
+        : 500;
+  const base = errorPayload(error).error;
+  return {
+    error: {
+      code: effectiveStatus,
+      message: base.message,
+      status: geminiErrorStatus(error, effectiveStatus),
+    },
+  };
+}
+
+export function writeGeminiErrorResponse(res, error) {
+  if (res.destroyed || res.writableEnded) return;
+  const status =
+    Number.isInteger(error?.status) &&
+    error.status >= 400 &&
+    error.status <= 599
+      ? error.status
+      : 500;
+  const extraHeaders = errorResponseHeaders(error, status);
+  if (!res.headersSent) json(res, geminiErrorPayload(error, status), status, extraHeaders);
   else res.end();
 }

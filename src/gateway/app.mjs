@@ -50,12 +50,18 @@ import {
   applySecurityHeaders,
   validateRequestTarget,
   writeErrorResponse,
+  isAnthropicMessagesPath,
+  writeAnthropicErrorResponse,
+  isGeminiApiPath,
+  writeGeminiErrorResponse,
 } from "./http-utils.mjs";
 import { RequestLogStore, REQUEST_LOG_SEED_LIMIT } from "./request-log.mjs";
 import { createChatExecutor } from "./chat-execution.mjs";
 import { createMediaExecutor } from "./media-execution.mjs";
 import { createAdminRouteHandler } from "./admin-routes.mjs";
 import { createOpenAiRouteHandler } from "./openai-routes.mjs";
+import { createAnthropicRouteHandler } from "./anthropic-routes.mjs";
+import { createGeminiRouteHandler } from "./gemini-api-routes.mjs";
 import { createMcpHttpHandler } from "./mcp-http.mjs";
 
 export { parseChatStreamThoughtsEnv, parseProbeHosts, errorPayload };
@@ -82,6 +88,7 @@ const assets = new Map([
   ["/admin/demo.js", "demo.js"],
   ["/admin/account-privacy.js", "account-privacy.js"],
   ["/admin/accounts.js", "accounts.js"],
+  ["/admin/requests.js", "requests.js"],
   ["/admin/views.js", "views.js"],
   ["/admin/app.js", "app.js"],
   ["/admin/styles.css", "styles.css"],
@@ -413,6 +420,14 @@ export function createGateway({
     normalizeGatewayBody, execute, executeImageGeneration, executeMusicGeneration,
     executeVideoGeneration,
   });
+  const handleAnthropicRoute = createAnthropicRouteHandler({
+    ...sharedCtx, resumption, allowAutomaticRecovery, assertPromptByteLimit,
+    normalizeGatewayBody, execute,
+  });
+  const handleGeminiRoute = createGeminiRouteHandler({
+    ...sharedCtx, resumption, allowAutomaticRecovery, assertPromptByteLimit,
+    normalizeGatewayBody, execute,
+  });
   const handleMcpHttp = createMcpHttpHandler({
     ...sharedCtx, overview, packageVersion: PACKAGE_VERSION, execute,
     executeImageGeneration, executeMusicGeneration, executeVideoGeneration,
@@ -489,6 +504,12 @@ export function createGateway({
       if (p.startsWith("/admin/api/")) {
         return await handleAdminRoute(req, res, { p, adminAllowedOrigins, isAdminHost, bodyBudget });
       }
+      if (p === "/v1beta/models" || p.startsWith("/v1beta/models/")) {
+        return await handleGeminiRoute(req, res, { p, url, bodyBudget });
+      }
+      if (p === "/v1/messages" || p.startsWith("/v1/messages/")) {
+        return await handleAnthropicRoute(req, res, { p, url, bodyBudget });
+      }
       if (p.startsWith("/v1/")) {
         return await handleOpenAiRoute(req, res, { p, url, bodyBudget });
       }
@@ -497,7 +518,9 @@ export function createGateway({
       }
       throw fault("ENDPOINT_NOT_FOUND", 404);
     } catch (error) {
-      writeErrorResponse(res, error);
+      if (isGeminiApiPath(req.url)) writeGeminiErrorResponse(res, error);
+      else if (isAnthropicMessagesPath(req.url)) writeAnthropicErrorResponse(res, error);
+      else writeErrorResponse(res, error);
     } finally {
       bodyBudget.release();
     }
