@@ -444,7 +444,7 @@ export function createChatExecutor({
       res.off("close", disconnect);
       delivery.close();
       const timings = requestTimings.snapshot();
-      state.requests.unshift({
+      const requestEntry = {
         id,
         at,
         path: accountTestId ? "/admin/api/accounts/test" : playground
@@ -474,8 +474,12 @@ export function createChatExecutor({
         ...(description ? { promptBytes: description.promptBytes, inputMessages: description.messageCount,
           declaredTools: description.toolCount, imageCount: description.imageCount } : {}),
         ...(nativeEvidence ? { nativeEvidence } : {}),
-      });
-      state.requests.length = Math.min(200, state.requests.length);
+      };
+      if (typeof state.recordRequest === "function") state.recordRequest(requestEntry);
+      else {
+        state.requests.unshift(requestEntry);
+        state.requests.length = Math.min(200, state.requests.length);
+      }
       state.inFlightTasks.delete(inFlightPromise);
       resolveInFlight();
     }

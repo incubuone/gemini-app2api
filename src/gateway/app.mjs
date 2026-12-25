@@ -51,6 +51,7 @@ import {
   validateRequestTarget,
   writeErrorResponse,
 } from "./http-utils.mjs";
+import { RequestLogStore, REQUEST_LOG_SEED_LIMIT } from "./request-log.mjs";
 import { createChatExecutor } from "./chat-execution.mjs";
 import { createMediaExecutor } from "./media-execution.mjs";
 import { createAdminRouteHandler } from "./admin-routes.mjs";
@@ -104,6 +105,7 @@ export function createGateway({
   allowQuotaFailover = false,
   allowEmptyResponseFailover = false,
   allowAutomaticRecovery = false,
+  balanceAccounts = false,
   routingAccountIds = null,
   probeHosts = null,
   secureCookies = false,
@@ -149,8 +151,9 @@ export function createGateway({
   const liveQueueMaxPending = () => (queueMaxPending !== undefined && !hasStoredSetting("queueMaxPending") ? queueMaxPending : store.settings().queueMaxPending);
   const liveDowngradeBackoffRetries = () => (downgradeBackoffRetries !== undefined && !hasStoredSetting("downgradeBackoffRetries") ? downgradeBackoffRetries : store.settings().downgradeBackoffRetries);
   const normalizedProbeHosts = parseProbeHosts(probeHosts);
+  const requestLog = new RequestLogStore({ directory: store.directory });
   const startedAt = Date.now(),
-    requests = [],
+    requests = requestLog.loadRecent(REQUEST_LOG_SEED_LIMIT),
     audit = [];
   let active = 0,
     inFlightBodyBytes = 0,
@@ -172,6 +175,11 @@ export function createGateway({
     getActive: () => active,
     incTotalRequests: () => { totalRequests++; },
     incTotalErrors: () => { totalErrors++; },
+    recordRequest: (entry) => {
+      requests.unshift(entry);
+      requests.length = Math.min(200, requests.length);
+      requestLog.append(entry);
+    },
     requests,
     controllers,
     inFlightTasks,
@@ -231,6 +239,8 @@ export function createGateway({
     allowQuotaFailover,
     allowEmptyResponseFailover,
     allowAutomaticRecovery,
+    balanceAccounts,
+    refreshUsage: id => accounts.refreshQuota(id),
     downgradeBackoffRetries: liveDowngradeBackoffRetries(),
     getDowngradeBackoffRetries: liveDowngradeBackoffRetries,
     downgradeBackoffScheduleMs,
@@ -559,6 +569,7 @@ export function createGateway({
         });
       });
       await Promise.allSettled([accountsDrain, ...inFlightTasks]);
+      requestLog.close();
       await conversationAutoCleanup.flush({
         getAccessToken: (accId) => shutdownTokens.get(accId) ?? null,
         timeoutMs: 2500,

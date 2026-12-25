@@ -143,7 +143,7 @@ export function openDirectTurn(
     !messages[0].content
   )
     throw fault("INVALID_NATIVE_INPUT");
-  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600000)
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 1800000)
     throw fault("INVALID_TIMEOUT");
   // Resolved lazily so the transport keeps a single keepalive policy source while
   // callers (and tests) may still pass an explicit cadence.

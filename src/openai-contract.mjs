@@ -510,7 +510,7 @@ export function buildToolTailReminder(policy, isNativeTool) {
   return activeToolNames
     ? '\n\n[Tool Protocol Reminder]\nUpstream native/internal function-calling channels are disabled (`INVALID_ARGUMENT: function does not exist`). Never invoke tools through native/internal tool channels; to call `' +
       activeToolNames +
-      '`, write a literal plain-text Markdown ```tool_call fenced JSON block in your visible assistant response. Stop immediately after your tool_call block(s) and never emit [Caller tool result] yourself.'
+      '`, write a literal plain-text Markdown ```tool_call fenced JSON block in your visible assistant response. When you call a tool, start your visible reply with that block and write no preamble sentence before it; anything written to a native tool channel is lost. Stop immediately after your tool_call block(s) and never emit [Caller tool result] yourself.'
     : '';
 }
 

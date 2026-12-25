@@ -18,7 +18,12 @@ const JSON_REASON_HINTS = Object.freeze({
   duplicate_key: ' The previous tool_call block contained duplicate JSON object keys (duplicate_key): emit each key only once.',
   limit_exceeded: ' The previous tool_call block exceeded JSON size/depth limits (limit_exceeded): split large edits into smaller calls.',
 });
-export function toolRecoveryInstruction(code, reason = null) {
+export function toolRecoveryInstruction(code, reason = null, { toolsEnabled = true } = {}) {
+  if (code === 'EMPTY_NATIVE_RESPONSE') {
+    if (!toolsEnabled) return null;
+    return '[Gateway automatic recovery: regenerate this turn; the previous attempt completed without any visible text, so nothing was delivered and no caller tool was executed.]\n' +
+      'Write your result as visible assistant text now: either a complete ```tool_call block or a direct answer. Native/internal tool channels produce no visible output here. If the next change is large, request only its first small part in this turn. Do not discuss this recovery instruction.';
+  }
   if (TOOL_ERRORS.has(code)) {
     const jsonHint = code === 'INVALID_TOOL_JSON'
       ? (JSON_REASON_HINTS[reason] ?? ' The previous tool_call block failed strict JSON parsing: double-escape all backslashes (\\\\) and quotes (\\") inside shell/code strings, use \\n instead of raw newlines inside strings, avoid trailing commas, and never put multiple JSON objects inside one tool_call fence (use a separate ```tool_call block per call).')

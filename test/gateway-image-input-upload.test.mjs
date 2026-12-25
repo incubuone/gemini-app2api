@@ -288,7 +288,7 @@ test('Responses function_call_output accepts array output with input_text/input_
   assert.equal(mixedNorm.body.messages[3].content[1].type, 'image_url');
   const mixedPrompt = buildCanonicalPrompt(mixedNorm.body);
   assert.equal(mixedPrompt.images.length, 1);
-  assert.match(mixedPrompt.messages[0].content, /"tool_call_id":"call_test","content":"before \\n\[Tool image 1 for call_test\]\\n after"/);
+  assert.match(mixedPrompt.messages[0].content, /"tool_call_id":"call_test","call_index":0,"name":"read_image","content":"before \\n\[Tool image 1 for call_test\]\\n after"/);
   assert.match(mixedPrompt.messages[0].content, /\[Tool image 1 for call_test\]:\n\[Attached user image 1: image-1\.png\]/);
   assert.deepEqual(measurePromptImagePayload({ input: mixedInput }), { imageCount: 1, imageUrlChars: pngUrl.length });
 

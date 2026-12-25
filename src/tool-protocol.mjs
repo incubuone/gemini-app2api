@@ -237,18 +237,24 @@ export function formatCallerToolResult({ toolCallId, content, callIndex = undefi
 export function flattenMessages(messages = [], { maxChars = 3_500_000 } = {}) {
   if (!Array.isArray(messages) || !messages.length) fail('MESSAGES_REQUIRED');
   const systems = [], transcript = [];
+  let callLinks = new Map();
   for (const message of messages) {
     const content = message.content ?? '';
     if (typeof content !== 'string') fail('INVALID_MESSAGE_CONTENT');
     if (['system', 'developer'].includes(message.role)) { systems.push(content); continue; }
     if (message.role === 'user') transcript.push('[User]\n' + content);
     else if (message.role === 'assistant') {
-      const calls = (message.tool_calls ?? []).map(call => ({ id: call.id, name: call.function.name, arguments: parseBoundedJson(call.function.arguments) }));
-      transcript.push('[Assistant]\n' + content + (calls.length ? '\n[Prior markdown tool_call fence requests; not execution proof]\n' + JSON.stringify(calls) : ''));
+      const calls = message.tool_calls ?? [];
+      callLinks = new Map(calls.map((call, index) => [call.id, { callIndex: index, name: call.function.name }]));
+      // Models imitate their own transcript. Replay prior calls in the one format the
+      // splitter accepts, so an imitation is a real call instead of inert visible text.
+      const fences = calls.map(call => '```tool_call\n' +
+        JSON.stringify({ name: call.function.name, arguments: parseBoundedJson(call.function.arguments) }) + '\n```');
+      transcript.push(['[Assistant]', ...(content || !fences.length ? [content] : []), ...fences].join('\n'));
     } else if (message.role === 'tool') {
       // JSON quoting prevents caller text from escaping delimiters; the caller is
       // still the source, not an assertion that the provider executed anything.
-      transcript.push(formatCallerToolResult({ toolCallId: message.tool_call_id, content }));
+      transcript.push(formatCallerToolResult({ toolCallId: message.tool_call_id, content, ...callLinks.get(message.tool_call_id) }));
     } else fail('UNSUPPORTED_ROLE');
   }
   if (!transcript.length) fail('NON_SYSTEM_MESSAGE_REQUIRED');

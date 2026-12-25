@@ -60,6 +60,7 @@ export const productTests = Object.freeze([
   'test/gateway-reasoning-effort.test.mjs',
   'test/gateway-release-files.test.mjs',
   'test/gateway-request-identity.test.mjs',
+  'test/gateway-request-log.test.mjs',
   'test/gateway-request-resumption.test.mjs',
   'test/gateway-response-revisions.test.mjs',
   'test/gateway-response-traffic.test.mjs',

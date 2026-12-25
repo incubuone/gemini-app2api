@@ -20,6 +20,7 @@ import {
 } from "./provider-state.mjs";
 import { canonicalModel, FREE_TIER_MODELS, MODEL_MODES, temporaryChatForMode } from "../openai-contract.mjs";
 
+import { AccountBalancer } from "./account-balance.mjs";
 import { ModelTelemetry } from "./model-telemetry.mjs";
 
 // Auto is an execution route for Search, not an entitlement or an account-test model.
@@ -135,7 +136,7 @@ export function planRetry(failure, ledger, policy, availability) {
     downgradeBackoffRetries: downgradeBackoffDelta,
   };
   const reason = automaticKind ?? (emptyRetry ? 'empty_response' : shortOutputRetry ? 'short_output' : (downgradeBackoff && !availability.hasAlternative ? 'quota_downgrade_backoff' : kind));
-  const nextRecoveryCode = (automaticKind === 'tool_protocol' || automaticKind === 'structured_output') ? error.code : undefined;
+  const nextRecoveryCode = (automaticKind === 'tool_protocol' || automaticKind === 'structured_output' || reason === 'empty_response') ? error.code : undefined;
   const nextRecoveryReason = (automaticKind === 'tool_protocol' || automaticKind === 'structured_output')
     ? (error.toolProtocolReason ?? error.nativeEvidence?.toolProtocolReason ?? null)
     : undefined;
@@ -187,6 +188,7 @@ export class AccountPool {
   #pacing = new Map();
   #tierCursors = new Map();
   #isAccountClearing;
+  #balancer = null;
   constructor(accounts, {
     settings = () => ({ maxSessions: 256, sessionTtlMs: 3600000 }),
     now = Date.now, allowFailover = true, allowQuotaFailover = false,
@@ -197,6 +199,7 @@ export class AccountPool {
     downgradeBackoffScheduleMs = DEFAULT_DOWNGRADE_BACKOFF_SCHEDULE_MS,
     downgradeBackoffJitter = DEFAULT_DOWNGRADE_BACKOFF_JITTER,
     random = Math.random,
+    balanceAccounts = false, refreshUsage = null,
     routingAccountIds = null, isAccountClearing = null, onFailover = () => {}, onCapacityChange = () => {},
   } = {}) {
     this.accounts = accounts;
@@ -226,6 +229,7 @@ export class AccountPool {
     this.#routingAccountIds = ids === null ? null : new Set(ids);
     this.#isAccountClearing = typeof isAccountClearing === "function" ? isAccountClearing : () => false;
     this.#telemetry = new ModelTelemetry({ now: this.now });
+    if (balanceAccounts === true) this.#balancer = new AccountBalancer({ now: this.now, refreshUsage });
     this.sessions = new Map();
     this.runtime = new Map();
     this.failovers = [];
@@ -365,7 +369,7 @@ export class AccountPool {
     const excludeClearing = eligibility?.excludeClearing !== false;
     return this.accounts.list().filter(a => this.#isStructurallyEligible(a, model, eligibility) && (!excludeClearing || !this.#isAccountClearing(a.id)) && this.stats(a.id).inFlight < 2 && !this.#isPaced(a.id, model, now));
   }
-  #selectAccount(choices, { preferredAccountId = null, fallbackPreferredAccountId = null, avoidAccountId = null, preferTierOrder = null } = {}) {
+  #selectAccount(choices, { preferredAccountId = null, fallbackPreferredAccountId = null, avoidAccountId = null, preferTierOrder = null, balance = false } = {}) {
     if (!choices.length) return null;
     // Preserve active session / prefix-cache affinity before applying tier preference,
     // unless that pinned account is explicitly being avoided after a failure. The first
@@ -375,7 +379,7 @@ export class AccountPool {
     for (const preferred of [preferredAccountId, fallbackPreferredAccountId]) {
       if (preferred && preferred !== avoidAccountId) {
         const pinned = choices.find(a => a.id === preferred);
-        if (pinned) return pinned;
+        if (pinned && !(balance && this.#shouldMove(pinned, choices, avoidAccountId, preferTierOrder))) return pinned;
       }
     }
     let candidates = choices;
@@ -393,12 +397,19 @@ export class AccountPool {
       candidates = candidates.filter(acc => this.#tierRank(acc, preferTierOrder) === minRank);
       tierCursorKey = `${preferTierOrder}:${minRank}`;
     }
+    if (balance && this.#balancer) return this.#balancer.pick(candidates, id => this.stats(id).inFlight);
     if (tierCursorKey !== null) {
       const idx = this.#tierCursors.get(tierCursorKey) ?? 0;
       this.#tierCursors.set(tierCursorKey, (idx + 1) % 0x7fffffff);
       return candidates[idx % candidates.length];
     }
     return candidates[this.cursor++ % candidates.length];
+  }
+  // Compare only with accounts of the same tier rank, so balancing never undoes tier conservation.
+  #shouldMove(pinned, choices, avoidAccountId, preferTierOrder) {
+    if (!this.#balancer) return false;
+    const rank = this.#tierRank(pinned, preferTierOrder);
+    return this.#balancer.shouldMove(pinned, choices.filter(a => a.id !== avoidAccountId && this.#tierRank(a, preferTierOrder) === rank));
   }
   selectionHintFor(owner, sessionId, model = "gemini-neon") {
     if (typeof owner !== "string" || !owner || typeof sessionId !== "string" || !sessionId) return null;
@@ -422,6 +433,7 @@ export class AccountPool {
     const account = this.#selectAccount(choices, {
       ...hint,
       preferTierOrder: effectivePreferTierOrder,
+      balance: eligibility?.preferTierOrder === undefined,
     });
     if (!account) return null;
     const stat = this.stats(account.id);
@@ -481,14 +493,14 @@ export class AccountPool {
     for (const session of this.sessions.values()) if (session.accountId === id) { session.accountId = null; session.lastFailure = null; }
     this.#clearPacingForAccount(id);
     if (!this.runtime.get(id)?.inFlight) this.runtime.delete(id);
-    this.#telemetry.forgetAccount(id);
+    this.#telemetry.forgetAccount(id); this.#balancer?.forget(id);
     this.onCapacityChange();
   }
   #releaseAccount(id, stat) {
     stat.inFlight--;
     if (!stat.inFlight && this.runtime.get(id) === stat && !this.accounts.list().some(a => a.id === id)) {
       this.runtime.delete(id);
-      this.#telemetry.forgetAccount(id);
+      this.#telemetry.forgetAccount(id); this.#balancer?.forget(id);
     }
     this.onCapacityChange();
   }
@@ -567,6 +579,8 @@ export class AccountPool {
     const preferredId = preferredAccountId || session.accountId, previousModel = session.model, remembered = session.lastFailure;
     const tried = new Set();
     let previous = null, emptyRecoveries = 0, shortOutputRecoveries = 0, toolProtocolRecoveries = 0, sameAccountRetries = 0, downgradeBackoffRetries = 0, sameAccountRetryId = null, retryDelayMs = 0, formatRecoveryCode = null, formatRecoveryReason = null, quotaFailures = 0, outcome = null;
+    // Media routes pass their own tier order and keep their existing selection.
+    const balance = preferTierOrder === undefined;
     let heldSlot = null;
     let pendingDowngradeError = null;
     const maxAttempts = this.allowAutomaticRecovery || this.allowQuotaFailover || this.allowEmptyResponseFailover ? 4 : 3;
@@ -628,7 +642,7 @@ export class AccountPool {
             // Atomically claim the alternative account's slot BEFORE releasing heldSlot
             // (releasing triggers admission.pump() synchronously, which could otherwise
             // take the alternative's last slot and push its inFlight past 2).
-            const alt = this.#selectAccount(alternatives, { preferTierOrder: effectivePreferTierOrder });
+            const alt = this.#selectAccount(alternatives, { preferTierOrder: effectivePreferTierOrder, balance });
             const altStat = this.stats(alt.id);
             altStat.inFlight++;
             account = alt;
@@ -663,6 +677,7 @@ export class AccountPool {
             preferredAccountId: preferredId,
             avoidAccountId: carried?.accountId ?? null,
             preferTierOrder: effectivePreferTierOrder,
+            balance,
           });
         }
         if (!account) {
@@ -674,7 +689,11 @@ export class AccountPool {
         if (!preReserved) stat.inFlight++;
         stat.requests++; stat.lastUsedAt = this.now();
         this.#telemetry.start(account.id, model, { isRetry: attempt > 0 });
-        if (!previous && preferredId && preferredId !== account.id) previous = { id: preferredId,
+        if (balance) this.#balancer?.recordTurn(account, model);
+        // A deliberate balancing move is not a failover.
+        const balancedMove = balance && this.#balancer !== null && !carried && (!previousModel || previousModel === model)
+          && this.available(model, eligibility).some(a => a.id === preferredId);
+        if (!previous && preferredId && preferredId !== account.id && !balancedMove) previous = { id: preferredId,
           reason: previousModel && previousModel !== model ? 'requested_model_changed' : carried?.kind ?? 'account_unavailable' };
         if (previous) {
           const event = { at: this.now(), sessionId: session.id, from: previous.id, to: account.id, reason: previous.reason };

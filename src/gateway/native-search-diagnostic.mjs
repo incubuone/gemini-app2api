@@ -463,7 +463,7 @@ export async function runNativeSearchDiagnostic({
 
 export async function runNativeToolTurn({ provider, accountId, body, onDelta, context }) {
   const timeoutMs = context.timeoutMs ?? provider.timeoutMs;
-  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600000) throw protocolError("INVALID_TIMEOUT", 400);
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 1800000) throw protocolError("INVALID_TIMEOUT", 400);
   const isYoutube = body.native_youtube === true;
   const effectiveMaxPromptBytes = isYoutube
     ? NATIVE_YOUTUBE_PROMPT_MAX_BYTES

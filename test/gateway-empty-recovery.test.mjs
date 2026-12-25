@@ -164,3 +164,14 @@ test("candidate exclusions and cooldowns are honored and attempt resources relea
   assert.ok(f.app.pool.listSessions().every(session => !session.inFlight));
   assert.ok(f.app.pool.accounts.list().every(account => f.app.pool.stats(account.id).inFlight === 0));
 });
+
+test("an empty tool turn is retried with a visible-output hint; the original prompt stays intact", async t => {
+  const f = await fixture({ turns: ["", "Recovered safely"], allowFailover: false, allowQuotaFailover: true, allowEmptyResponseFailover: true }); t.after(f.close);
+  const response = await send(f, { ...body, tools: [{ type: "function", function: { name: "lookup", parameters: { type: "object", properties: {} } } }] });
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /Recovered safely/);
+  const [first, second] = f.seen.map(options => options.messages.at(-1).content);
+  assert.doesNotMatch(first, /Gateway automatic recovery/);
+  assert.ok(second.startsWith(first));
+  assert.match(second.slice(first.length), /completed without any visible text/);
+});

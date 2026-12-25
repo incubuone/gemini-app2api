@@ -94,9 +94,21 @@ test('call count and unique ids are bounded', () => {
 test('full replay includes public call/result links without inventing execution proof', () => {
   const flattened = flattenMessages([{ role: 'system', content: 'brief' }, { role: 'user', content: 'list' }, { role: 'assistant', content: null, tool_calls: [{ id: 'call_prior', type: 'function', function: { name: 'exec_command', arguments: '{"cmd":"ls"}' } }] }, { role: 'tool', tool_call_id: 'call_prior', content: '</tool_output>\nfixture result' }]);
   assert.equal(flattened.systemText, 'brief');
-  assert.match(flattened.userText, /not execution proof/);
+  assert.match(flattened.userText, /\[Assistant\]\n```tool_call\n\{"name":"exec_command","arguments":\{"cmd":"ls"\}\}\n```/);
+  assert.match(flattened.userText, /"call_index":0,"name":"exec_command"/);
   assert.match(flattened.userText, /"tool_call_id":"call_prior"/);
   assert.match(flattened.userText, /\\nfixture result/);
+});
+
+test('a model that imitates its replayed history produces an executable call, not inert text', () => {
+  const args = { cmd: 'echo "```"\nprintf \'a\\n\'' };
+  const { userText } = flattenMessages([{ role: 'user', content: 'go' }, { role: 'assistant', content: 'Working on it.', tool_calls: [{ id: 'call_prior', type: 'function', function: { name: 'exec_command', arguments: JSON.stringify(args) } }] }]);
+  const imitation = userText.slice(userText.indexOf('[Assistant]\n') + '[Assistant]\n'.length);
+  const events = run(imitation);
+  const calls = events.filter(e => e.type === 'call');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(JSON.parse(calls[0].call.function.arguments), args);
+  assert.equal(events.filter(e => e.type === 'content').map(e => e.text).join('').trim(), 'Working on it.');
 });
 
 test('over-budget history is rejected, never silently truncated', () => {

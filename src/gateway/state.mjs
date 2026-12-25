@@ -154,7 +154,7 @@ export function validateSettings(input, { partial = false } = {}) {
     throw fault("UNSUPPORTED_SETTING");
   const ranges = {
     port: [0, 65535],
-    timeoutMs: [1000, 600000],
+    timeoutMs: [1000, 1800000],
     maxConcurrent: [1, 64],
     maxBodyBytes: [1024, 256 * 1024 * 1024],
     maxPromptBytes: [0, 16 * 1024 * 1024],

@@ -245,7 +245,7 @@ export function createMediaExecutor({
       res.off("close", disconnect);
       const finalDiag = lastDiagnostics?.snapshot?.() || null;
       if (finalDiag && generationCommitted) finalDiag.generationCommitted = true;
-      state.requests.unshift({
+      const requestEntry = {
         id,
         at,
         path: mcp ? "/mcp" : httpPath,
@@ -267,8 +267,12 @@ export function createMediaExecutor({
         providerAttempts,
         imageCount,
         ...(finalDiag ? { mediaDiagnostics: finalDiag } : {}),
-      });
-      state.requests.length = Math.min(200, state.requests.length);
+      };
+      if (typeof state.recordRequest === "function") state.recordRequest(requestEntry);
+      else {
+        state.requests.unshift(requestEntry);
+        state.requests.length = Math.min(200, state.requests.length);
+      }
       state.inFlightTasks.delete(inFlightPromise);
       resolveInFlight();
     }

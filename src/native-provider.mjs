@@ -59,7 +59,7 @@ export class NativeDirectProvider {
     if (typeof downloadImages !== 'function') throw new TypeError('downloadImages required');
     if (deleteConversation !== undefined && typeof deleteConversation !== 'function') throw new TypeError('deleteConversation must be a function');
     if (nativeToolRunner !== undefined && typeof nativeToolRunner !== 'function') throw new TypeError('nativeToolRunner must be a function');
-    if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600_000) throw new TypeError('invalid timeout');
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 1_800_000) throw new TypeError('invalid timeout');
     const resolvedPostCompleteGraceMs = validateIdleMs(postCompleteGraceMs, 'postCompleteGraceMs');
     const resolvedPostToolIdleMs = validateIdleMs(postToolIdleMs, 'postToolIdleMs');
     const resolvedPostOutputIdleMs = validateIdleMs(postOutputIdleMs, 'postOutputIdleMs');
@@ -130,7 +130,7 @@ export class NativeDirectProvider {
   /** Product callers opt into incremental output; terminal validation still determines completion. */
   async runTurn(accountId, canonicalChatBody, onDelta = () => {}, context = {}) {
     const timeoutMs = context.timeoutMs ?? this.timeoutMs;
-    if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600000) fail('INVALID_TIMEOUT', 400);
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 1800000) fail('INVALID_TIMEOUT', 400);
     const resolvedContextToolLimits = context.toolLimits === undefined ? undefined : resolvePromptToolLimits(context.toolLimits);
     const effectiveToolLimits = resolvedContextToolLimits ?? canonicalChatBody?.[CANONICAL_BUILT]?.toolLimits;
     const preToolLimitsMatch =
@@ -159,7 +159,7 @@ export class NativeDirectProvider {
   /** Internal turn executor shared by ordinary turns and injected native tool runners without re-dispatching. */
   async [EXECUTE_NATIVE_TURN](accountId, body, onDelta = () => {}, context = {}) {
     const timeoutMs = context.timeoutMs ?? this.timeoutMs;
-    if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600000) fail('INVALID_TIMEOUT', 400);
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 1800000) fail('INVALID_TIMEOUT', 400);
     const {
       postCompleteGraceMs,
       postToolIdleMs,
@@ -171,7 +171,7 @@ export class NativeDirectProvider {
     const allowTextSnapshotReplacement = typeof context.allowTextSnapshotReplacement === 'boolean'
       ? context.allowTextSnapshotReplacement
       : this.allowTextSnapshotReplacement;
-    const recoveryInstruction = toolRecoveryInstruction(context.recoveryCode, context.recoveryReason);
+    const recoveryInstruction = toolRecoveryInstruction(context.recoveryCode, context.recoveryReason, { toolsEnabled: Boolean(body.tools?.length) && body.tool_choice !== 'none' });
     const appendRecovery = promptMessages => {
       if (!recoveryInstruction || !promptMessages?.length) return promptMessages;
       const next = promptMessages.map(msg => ({ ...msg }));
