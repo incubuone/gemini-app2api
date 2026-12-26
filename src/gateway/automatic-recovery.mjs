@@ -1,5 +1,6 @@
 // Request-scoped bounded recovery; never repair/execute an invalid tool call.
 import { MODEL_MODES, canonicalModel } from '../openai-contract.mjs';
+import { rawToolBlocksEnabled } from '../tool-protocol.mjs';
 import { isVerifiedEmptyResponse } from './output-recovery.mjs';
 import { isExplicitQuotaFailure } from './quota-failover.mjs';
 export const TOOL_ERRORS = new Set(['MALFORMED_TOOL_CALL', 'INVALID_TOOL_JSON', 'TRUNCATED_TOOL_CALL', 'INVALID_TOOL_CALL',
@@ -17,6 +18,7 @@ const JSON_REASON_HINTS = Object.freeze({
   unterminated_json: ' The previous tool_call block was truncated or missing a closing quote/brace (unterminated_json): emit the complete JSON object before closing the ``` fence.',
   duplicate_key: ' The previous tool_call block contained duplicate JSON object keys (duplicate_key): emit each key only once.',
   limit_exceeded: ' The previous tool_call block exceeded JSON size/depth limits (limit_exceeded): split large edits into smaller calls.',
+  raw_block_mismatch: ' The previous tool_call block mixed up its raw blocks (raw_block_mismatch): every {"$raw":"TAG"} needs exactly one <<<TAG block closed by a line holding only TAG, and nothing else may follow the blocks.',
 });
 export function toolRecoveryInstruction(code, reason = null, { toolsEnabled = true } = {}) {
   if (code === 'EMPTY_NATIVE_RESPONSE') {
@@ -30,9 +32,13 @@ export function toolRecoveryInstruction(code, reason = null, { toolsEnabled = tr
       : (code === 'MALFORMED_TOOL_CALL' && reason === 'hallucinated_caller_result')
         ? ' The previous attempt echoed a synthetic [Caller tool result] transcript block instead of answering or invoking a tool: never emit [Caller tool result]; either answer the user directly or emit a real ```tool_call block.'
         : '';
+    const rawHint = code === 'INVALID_TOOL_JSON' && rawToolBlocksEnabled()
+      ? ' Send every multi-line or quoted string as a raw block ({"$raw":"B1"} with <<<B1 ... B1 inside the fence) instead of escaping it.'
+      : '';
     return '[Gateway automatic recovery: regenerate this turn; the previous response was not delivered and no caller tool was executed.]\n' +
       'Answer the latest user request using the complete history. If a tool is needed and permitted, emit a complete tool_call block with exactly the keys "name" and "arguments" as valid JSON. Emit one strict JSON object per tool_call block with properly escaped strings (no raw newlines, invalid escapes, or trailing commas).' +
       jsonHint +
+      rawHint +
       ' Use only declared names and actual JSON-object arguments matching the original schema. Respect the selected tool choice and parallel-call restriction. Put both fences on separate lines. Do not invent tool results, duplicate already completed work, or discuss this recovery instruction. If tools are prohibited, answer normally without tool_call blocks.';
   }
   if (STRUCTURED_OUTPUT_ERRORS.has(code)) {

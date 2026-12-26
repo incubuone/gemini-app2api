@@ -780,17 +780,20 @@ export class NativeDirectProvider {
       }
       let items;
       let outputSuppressed = false;
+      let toolCallLimitReached = false;
       if (incremental) {
         if (liveStream.toolError) throw liveStream.toolError;
         await liveStream.pushRawText(rawText);
         await liveStream.flush({ final: true });
         outputSuppressed = liveStream.suppressed;
+        toolCallLimitReached = liveStream.callLimitReached;
         items = liveStream.items;
       }
       else {
         const splitter = makeSplitter();
         items = [...splitter.push(rawText), ...splitter.flush()];
         outputSuppressed = Boolean(splitter.suppressed);
+        toolCallLimitReached = Boolean(splitter.callLimitReached);
       }
       const calls = items.filter(item => item.type === 'call').map(item => item.call);
       let content = items.filter(item => item.type === 'content').map(item => item.text).join('');
@@ -853,6 +856,8 @@ export class NativeDirectProvider {
         wireEnded: readExit === 'wire_end', modelCompleted: modelComplete, frameCount: frames, receivedBytes: received,
         observedMode, observedThinking, fallback: observedFallback, downgradeReason,
         nativeTextBytes: Buffer.byteLength(rawText), ...outputShape,
+        rawToolBlockCalls: calls.filter(call => call.usedRawBlocks).length,
+        ...(toolCallLimitReached ? { toolCallLimitReached: true } : {}),
         ...(implicitGoogleReports > 0 ? { implicitGoogleReports } : {}),
         nativeResponseRevisions: revisionCount, nativeResponseIdentityVerified: snapshotId !== null });
       phase = 'output';
@@ -930,6 +935,8 @@ export class NativeDirectProvider {
         observedMode, observedThinking,
         fallback: observedFallback, downgradeReason,
         toolProtocolReason: safe.toolProtocolReason,
+        toolLimitReason: error.toolLimitReason,
+        rawToolBlockCalls: liveStream.calls.filter(call => call.usedRawBlocks).length,
         ...((readExit === 'deferred_tool_error' || (readExit === 'complete_grace' && phase === 'validate' && TOOL_ERRORS.has(safe.code))) ? { toolErrorEarlyStop: true } : {}),
         ...(outputObserved ? { nativeTextBytes: Buffer.byteLength(rawText), ...outputShape,
           nativeResponseRevisions: revisionCount, nativeResponseIdentityVerified: snapshotId !== null } : {}),

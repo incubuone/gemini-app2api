@@ -33,21 +33,22 @@ for (const [failure, status, code] of [
   assert.equal(f.seen.length, 2);
 });
 
-test('identical reset requests can retry immediately without admin grants; each keeps its four-attempt budget', async t => {
-  const f = await fixture({ ...recovery, turns: Array.from({ length: 8 }, reset) }); t.after(f.close);
+test('identical reset requests can retry immediately without admin grants; each keeps its five-attempt budget', async t => {
+  const f = await fixture({ ...recovery, turns: Array.from({ length: 10 }, reset) }); t.after(f.close);
+  f.app.pool.streamResetBackoffMs = [0];
   const originalSettings = f.store.settings();
   for (let request = 0; request < 2; request++) {
     const response = await send(f);
     assert.equal(response.status, 422); const error = (await response.json()).error;
     assert.equal(error.code, 'GENERATION_FAILED'); assert.equal(error.upstream_code, 'NATIVE_STREAM_RESET');
     assert.equal(error.type, 'server_error'); assert.equal(error.client_action, 'stop_turn');
-    assert.equal(response.headers.get('x-gemini-provider-attempts'), '4'); assert.equal(response.headers.get('x-should-retry'), 'false');
-    assert.equal(f.seen.length, (request + 1) * 4);
+    assert.equal(response.headers.get('x-gemini-provider-attempts'), '5'); assert.equal(response.headers.get('x-should-retry'), 'false');
+    assert.equal(f.seen.length, (request + 1) * 5);
     const row = f.app.overview().requests[0];
-    assert.equal(new Set(row.providerFailures.map(x => x.accountId)).size, 4); noGrant(row);
+    assert.equal(new Set(row.providerFailures.map(x => x.accountId)).size, 5); noGrant(row);
     const removed = await grant(f, response.headers.get('x-request-id'));
     assert.equal(removed.status, 404); assert.equal((await removed.json()).error.code, 'ENDPOINT_NOT_FOUND');
-    assert.equal(f.seen.length, (request + 1) * 4);
+    assert.equal(f.seen.length, (request + 1) * 5);
     assert.ok(f.app.overview().accounts.every(a => !Object.hasOwn(a, 'cooldownUntil')));
   }
   assert.deepEqual(f.store.settings(), originalSettings); assert.ok(f.app.pool.listSessions().every(s => !s.inFlight));

@@ -139,12 +139,13 @@ test('health identifies automatic recovery and explicit admin tests never regene
 
 for (const route of ['chat/completions', 'responses']) for (const stream of [false, true]) {
   test(`${route} stream=${stream}: boundary recovery switches after error, then successful turns stay sticky`, async t => {
-    const f = await fixture({ ...options, accountCount: 6, turns: [...Array.from({ length: 4 }, reset), 'Recovered', 'Still healthy'] }); t.after(f.close);
+    const f = await fixture({ ...options, accountCount: 6, turns: [...Array.from({ length: 5 }, reset), 'Recovered', 'Still healthy'] }); t.after(f.close);
+    f.app.pool.streamResetBackoffMs = [0];
     const body = route === 'responses' ? { model: input.model, input: 'Continue the synthetic task.', stream } : { ...input, stream };
     const post = () => f.api('/v1/' + route, { method: 'POST', body, headers });
     const first = await post(); assert.equal(first.status, route === 'responses' ? 400 : 422);
     const terminal = (await first.json()).error; assert.equal(terminal.code, 'GENERATION_FAILED'); assert.equal(terminal.upstream_code, 'NATIVE_STREAM_RESET');
-    const failed = f.app.overview().requests[0]; assert.equal(failed.providerAttempts, 4);
+    const failed = f.app.overview().requests[0]; assert.equal(failed.providerAttempts, 5);
     const recovered = await post(); assert.equal(recovered.status, 200); assert.match(await recovered.text(), /Recovered/);
     assert.equal(recovered.headers.get('x-gemini-failover-reason'), 'transport');
     assert.equal(recovered.headers.get('x-gemini-provider-attempts'), '1');
@@ -153,7 +154,7 @@ for (const route of ['chat/completions', 'responses']) for (const stream of [fal
     const healthy = await post(); assert.equal(healthy.status, 200); await healthy.text();
     assert.equal(f.app.overview().requests[0].accountId, selected);
     assert.equal(healthy.headers.get('x-gemini-failover-reason'), null);
-    assert.equal(f.seen.length, 6);
+    assert.equal(f.seen.length, 7);
   });
 }
 
@@ -191,17 +192,18 @@ test('a sole eligible account recovers 1 transient transport drop automatically,
 });
 
 test('boundary selection rechecks disabled and busy alternatives, even with extra-attempt recovery switched off', async t => {
-  const f = await fixture({ ...options, accountCount: 6, turns: [...Array.from({ length: 4 }, reset), 'Recovered'] }); t.after(f.close);
+  const f = await fixture({ ...options, accountCount: 7, turns: [...Array.from({ length: 5 }, reset), 'Recovered'] }); t.after(f.close);
+  f.app.pool.streamResetBackoffMs = [0];
   const first = await send(f); assert.equal(first.status, 422); await first.text();
   const failed = new Set(f.app.overview().requests[0].providerFailures.map(x => x.accountId));
   const alternatives = f.store.data.accounts.filter(a => !failed.has(a.id));
   f.store.data.accounts.filter(a => failed.has(a.id)).forEach(a => { a.enabled = false; });
   alternatives[0].enabled = false; f.app.pool.stats(alternatives[1].id).inFlight = 2;
   const unavailable = await send(f); assert.equal(unavailable.status, 503);
-  assert.equal((await unavailable.json()).error.code, 'NO_AVAILABLE_ACCOUNTS'); assert.equal(f.seen.length, 4);
+  assert.equal((await unavailable.json()).error.code, 'NO_AVAILABLE_ACCOUNTS'); assert.equal(f.seen.length, 5);
   f.app.pool.stats(alternatives[1].id).inFlight = 0; f.app.pool.allowAutomaticRecovery = false;
   const recovered = await send(f); assert.equal(recovered.status, 200); await recovered.text();
-  assert.equal(f.app.overview().requests[0].accountId, alternatives[1].id); assert.equal(f.seen.length, 5);
+  assert.equal(f.app.overview().requests[0].accountId, alternatives[1].id); assert.equal(f.seen.length, 6);
 });
 
 test('boundary failure memory is session-scoped, not a reason to move another healthy session', async t => {

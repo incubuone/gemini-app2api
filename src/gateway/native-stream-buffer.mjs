@@ -247,6 +247,7 @@ export function createLiveStreamBuffer({
     const lastLf = rawText.lastIndexOf('\n');
     const trailingLine = lastLf < 0 ? rawText : rawText.slice(lastLf + 1);
     if (state === 'tool_fence') {
+      if (liveSplitter.inRawBlock) return { action: 'streaming_tool' };
       if (trailingLine && CLOSING_FENCE_LINE_RE.test(trailingLine)) return { action: 'probe' };
       return { action: 'streaming_tool' };
     }
@@ -269,6 +270,7 @@ export function createLiveStreamBuffer({
     get publishedCalls() { return publishedCalls; },
     get syncedLength() { return liveSyncedLength; },
     get suppressed() { return Boolean(liveSplitter?.suppressed); },
+    get callLimitReached() { return Boolean(liveSplitter?.callLimitReached); },
     get toolError() { return liveToolError; },
     set toolError(err) { liveToolError = err; },
     get toolErrorTailStart() { return liveToolErrorTailStart; },

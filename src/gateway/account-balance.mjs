@@ -1,10 +1,9 @@
 // Optional usage-aware balancing between accounts of the same tier.
 //
-// A conversation normally stays on one account so its upstream continuation can be
-// reused, which concentrates a long agent run on a single account. With balancing on,
-// new conversations start on the least-used account and a running conversation moves
-// only once its account is clearly ahead, because every move replays the full history.
-export const BALANCE_GAP_PERCENT = 10;
+// With balancing on, new conversations start on the least-used account. A running
+// conversation stays on its account so the upstream continuation can be reused, and
+// moves only once that account's quota is used up.
+export const EXHAUSTED_PERCENT = 100;
 export const BALANCE_REFRESH_MS = 180000;
 const IN_FLIGHT_PERCENT = 3;
 const HEAVY_MODELS = new Set(["gemini-neon", "gemini-carbon"]);
@@ -25,10 +24,9 @@ export function usedPercent(account, now) {
 export class AccountBalancer {
   #turns = new Map();
   #cursor = 0;
-  constructor({ now = Date.now, refreshUsage = null, gapPercent = BALANCE_GAP_PERCENT, refreshMs = BALANCE_REFRESH_MS } = {}) {
+  constructor({ now = Date.now, refreshUsage = null, refreshMs = BALANCE_REFRESH_MS } = {}) {
     this.now = now;
     this.refreshUsage = refreshUsage;
-    this.gapPercent = gapPercent;
     this.refreshMs = refreshMs;
   }
   #entry(account) {
@@ -46,13 +44,16 @@ export class AccountBalancer {
     const fallback = known.length ? known.reduce((sum, value) => sum + value, 0) / known.length : 0;
     return new Map(accounts.map((account, i) => [account.id, (used[i] ?? fallback) + this.#entry(account).percent]));
   }
-  shouldMove(pinned, peers) {
-    if (!peers.some(account => account.id !== pinned.id)) return false;
-    const scores = this.scores(peers.includes(pinned) ? peers : [pinned, ...peers]);
-    const lowest = Math.min(...peers.map(account => scores.get(account.id)));
-    return scores.get(pinned.id) - lowest >= this.gapPercent;
+  /** Judged on the reported snapshot only, never on the per-turn estimate. */
+  exhausted(account) {
+    return (usedPercent(account, this.now()) ?? 0) >= EXHAUSTED_PERCENT;
   }
-  pick(candidates, inFlight) {
+  shouldMove(pinned, peers) {
+    return this.exhausted(pinned) && peers.some(account => account.id !== pinned.id && !this.exhausted(account));
+  }
+  pick(accounts, inFlight) {
+    const usable = accounts.filter(account => !this.exhausted(account));
+    const candidates = usable.length ? usable : accounts;
     const scores = this.scores(candidates);
     const load = account => scores.get(account.id) + inFlight(account.id) * IN_FLIGHT_PERCENT;
     const lowest = Math.min(...candidates.map(load));

@@ -74,6 +74,7 @@ export function classifyFailure(error) {
 }
 
 export const DEFAULT_DOWNGRADE_BACKOFF_SCHEDULE_MS = Object.freeze([4000, 9000]);
+export const DEFAULT_STREAM_RESET_BACKOFF_MS = Object.freeze([1000, 3000, 8000]);
 export const MAX_DOWNGRADE_BACKOFF_RETRIES = 2;
 const DEFAULT_DOWNGRADE_BACKOFF_JITTER = 0.15;
 const MIN_DEADLINE_HEADROOM_MS = 5000;
@@ -120,11 +121,18 @@ export function planRetry(failure, ledger, policy, availability) {
     (kind !== 'quota' || quotaAllowed) &&
     ledger.shortOutputRecoveries === 0;
   const generalRetry = policy.allowFailover && ['quota', 'transient'].includes(kind) && ledger.attempt + 1 < 3;
+  // The peer reset the stream before sending a byte. Retrying at once burns every
+  // account within seconds, so wait between attempts and allow one more.
+  const emptyReset = automaticKind === 'transport' && error?.code === 'NATIVE_STREAM_RESET' &&
+    error?.nativeEvidence?.receivedBytes === 0;
+  const resetBonus = emptyReset ? 1 : 0;
+  const resetSchedule = policy.streamResetBackoffMs ?? DEFAULT_STREAM_RESET_BACKOFF_MS;
+  const resetDelayMs = emptyReset ? resetSchedule[Math.min(ledger.emptyResets ?? 0, resetSchedule.length - 1)] ?? 0 : 0;
   const quotaFailuresDelta = quotaRetry ? 1 : 0;
   const downgradeBackoffDelta = downgradeBackoff && !availability.hasAlternative ? 1 : 0;
   if (
     !(automaticKind || quotaRetry || emptyRetry || generalRetry || shortOutputRetry || downgradeBackoff) ||
-    ledger.attempt + 1 >= ledger.maxAttempts + ledger.quotaFailures + quotaFailuresDelta + usedDowngradeBackoffs + downgradeBackoffDelta
+    ledger.attempt + 1 >= ledger.maxAttempts + ledger.quotaFailures + quotaFailuresDelta + usedDowngradeBackoffs + downgradeBackoffDelta + resetBonus
   ) {
     return { action: 'stop', quotaFailuresDelta };
   }
@@ -134,6 +142,7 @@ export function planRetry(failure, ledger, policy, availability) {
     shortOutputRecoveries: shortOutputRetry ? 1 : 0,
     toolProtocolRecoveries: (automaticKind === 'tool_protocol' || (isToolError && shortOutputRetry)) ? 1 : 0,
     downgradeBackoffRetries: downgradeBackoffDelta,
+    emptyResets: emptyReset ? 1 : 0,
   };
   const reason = automaticKind ?? (emptyRetry ? 'empty_response' : shortOutputRetry ? 'short_output' : (downgradeBackoff && !availability.hasAlternative ? 'quota_downgrade_backoff' : kind));
   const nextRecoveryCode = (automaticKind === 'tool_protocol' || automaticKind === 'structured_output' || reason === 'empty_response') ? error.code : undefined;
@@ -149,7 +158,7 @@ export function planRetry(failure, ledger, policy, availability) {
     automaticRecovery: Boolean(automaticKind),
   };
   if (availability.hasAlternative) {
-    return { action: 'try_alternative', budgetDelta, metadata, nextRecoveryCode, nextRecoveryReason, delayMs: 0 };
+    return { action: 'try_alternative', budgetDelta, metadata, nextRecoveryCode, nextRecoveryReason, delayMs: resetDelayMs };
   }
   if (downgradeBackoff) {
     const schedule = Array.isArray(policy.downgradeBackoffScheduleMs) && policy.downgradeBackoffScheduleMs.length > 0
@@ -178,8 +187,8 @@ export function planRetry(failure, ledger, policy, availability) {
     return { action: 'stop', quotaFailuresDelta };
   }
   const delayMs = automaticKind === 'transport' && policy.sameAccountRetryDelayMs > 0
-    ? policy.sameAccountRetryDelayMs
-    : 0;
+    ? Math.max(policy.sameAccountRetryDelayMs, resetDelayMs)
+    : resetDelayMs;
   return { action: 'retry_same', isDowngradeBackoff: false, budgetDelta, metadata, nextRecoveryCode, nextRecoveryReason, delayMs };
 }
 export class AccountPool {
@@ -194,6 +203,7 @@ export class AccountPool {
     now = Date.now, allowFailover = true, allowQuotaFailover = false,
     allowEmptyResponseFailover = false, allowAutomaticRecovery = false,
     sameAccountRetryDelayMs = 250,
+    streamResetBackoffMs = DEFAULT_STREAM_RESET_BACKOFF_MS,
     downgradeBackoffRetries = 0,
     getDowngradeBackoffRetries = null,
     downgradeBackoffScheduleMs = DEFAULT_DOWNGRADE_BACKOFF_SCHEDULE_MS,
@@ -210,6 +220,7 @@ export class AccountPool {
     this.allowEmptyResponseFailover = allowEmptyResponseFailover === true;
     this.allowAutomaticRecovery = allowAutomaticRecovery === true;
     this.sameAccountRetryDelayMs = Number.isInteger(sameAccountRetryDelayMs) && sameAccountRetryDelayMs >= 0 ? sameAccountRetryDelayMs : 250;
+    this.streamResetBackoffMs = streamResetBackoffMs;
     this.#staticDowngradeBackoffRetries = Number.isInteger(downgradeBackoffRetries) && downgradeBackoffRetries >= 0
       ? Math.min(MAX_DOWNGRADE_BACKOFF_RETRIES, downgradeBackoffRetries)
       : 0;
@@ -578,7 +589,7 @@ export class AccountPool {
     // each other's route or require a single request to own the session.
     const preferredId = preferredAccountId || session.accountId, previousModel = session.model, remembered = session.lastFailure;
     const tried = new Set();
-    let previous = null, emptyRecoveries = 0, shortOutputRecoveries = 0, toolProtocolRecoveries = 0, sameAccountRetries = 0, downgradeBackoffRetries = 0, sameAccountRetryId = null, retryDelayMs = 0, formatRecoveryCode = null, formatRecoveryReason = null, quotaFailures = 0, outcome = null;
+    let previous = null, emptyRecoveries = 0, shortOutputRecoveries = 0, toolProtocolRecoveries = 0, sameAccountRetries = 0, downgradeBackoffRetries = 0, emptyResets = 0, sameAccountRetryId = null, retryDelayMs = 0, formatRecoveryCode = null, formatRecoveryReason = null, quotaFailures = 0, outcome = null;
     // Media routes pass their own tier order and keep their existing selection.
     const balance = preferTierOrder === undefined;
     let heldSlot = null;
@@ -590,7 +601,7 @@ export class AccountPool {
         throw fault('REQUEST_CANCELLED', 499);
       }
       const boundaryRecovery = remembered?.model === model ? remembered : null;
-      for (let attempt = 0; attempt < maxAttempts + quotaFailures + downgradeBackoffRetries; attempt++) {
+      for (let attempt = 0; attempt < maxAttempts + quotaFailures + downgradeBackoffRetries + (emptyResets > 0 ? 1 : 0); attempt++) {
         if (retryDelayMs > 0) {
           const delay = retryDelayMs;
           retryDelayMs = 0;
@@ -740,13 +751,14 @@ export class AccountPool {
               explicitQuota: isExplicitQuotaFailure(error),
               transientQuotaDowngrade: isTransientQuotaDowngrade(error),
             },
-            { attempt, maxAttempts, quotaFailures, emptyRecoveries, shortOutputRecoveries, toolProtocolRecoveries, sameAccountRetries, downgradeBackoffRetries, triedCount: tried.size },
+            { attempt, maxAttempts, quotaFailures, emptyRecoveries, shortOutputRecoveries, toolProtocolRecoveries, sameAccountRetries, downgradeBackoffRetries, emptyResets, triedCount: tried.size },
             {
               allowFailover: this.allowFailover,
               allowQuotaFailover: this.allowQuotaFailover,
               allowEmptyResponseFailover: this.allowEmptyResponseFailover,
               allowAutomaticRecovery: this.allowAutomaticRecovery,
               sameAccountRetryDelayMs: this.sameAccountRetryDelayMs,
+              streamResetBackoffMs: this.streamResetBackoffMs,
               downgradeBackoffRetries: this.downgradeBackoffRetries,
               downgradeBackoffScheduleMs: this.downgradeBackoffScheduleMs,
               downgradeBackoffJitter: this.downgradeBackoffJitter,
@@ -771,6 +783,8 @@ export class AccountPool {
             heldSlot = { accountId: account.id, stat };
             pendingDowngradeError = error;
           }
+          emptyResets += decision.budgetDelta.emptyResets ?? 0;
+          if (decision.action === 'try_alternative' && decision.delayMs > 0) retryDelayMs = decision.delayMs;
           quotaFailures += decision.budgetDelta.quotaFailures;
           emptyRecoveries += decision.budgetDelta.emptyRecoveries;
           shortOutputRecoveries += decision.budgetDelta.shortOutputRecoveries;

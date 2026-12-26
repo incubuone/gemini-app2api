@@ -132,6 +132,8 @@ try {
   if (automaticRecovery !== undefined && !['0', '1'].includes(automaticRecovery)) throw fault('INVALID_AUTOMATIC_RECOVERY');
   const balanceAccounts = process.env.GATEWAY_BALANCE_ACCOUNTS;
   if (balanceAccounts !== undefined && !['0', '1'].includes(balanceAccounts)) throw fault('INVALID_BALANCE_ACCOUNTS');
+  const rawToolBlocks = process.env.GATEWAY_RAW_TOOL_BLOCKS;
+  if (rawToolBlocks !== undefined && !['', '0', '1'].includes(rawToolBlocks)) throw fault('INVALID_RAW_TOOL_BLOCKS');
   const chatStreamThoughts = parseChatStreamThoughtsEnv(process.env.GATEWAY_CHAT_STREAM_THOUGHTS);
   // Fail fast on invalid HTTP/2 keepalive or prefix-cache capacity overrides.
   parseHttp2PingIntervalEnv(process.env[HTTP2_PING_INTERVAL_ENV]);

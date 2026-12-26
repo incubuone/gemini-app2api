@@ -6,7 +6,7 @@
  */
 import crypto from 'node:crypto';
 import { TOOL_LIMITS } from '../native-wire/consumer-tool-codec.mjs';
-import { plainObject, protocolError, parseBoundedJson, compileToolPolicy, isCompiledToolPolicy, getCompiledSerializedTools, validateToolCall, flattenMessages, buildToolInstruction } from './tool-protocol.mjs';
+import { plainObject, protocolError, parseBoundedJson, compileToolPolicy, isCompiledToolPolicy, getCompiledSerializedTools, validateToolCall, flattenMessages, buildToolInstruction, rawToolBlocksEnabled } from './tool-protocol.mjs';
 import { PROMPT_TOOL_LIMITS, resolvePromptToolLimits, stripSchemaAnnotations } from './prompt-tool-schema.mjs';
 import { normalizeChatResponseFormat, normalizeResponsesText, buildStructuredOutputInstruction } from './gateway/structured-output.mjs';
 import { isSafeWebUrl } from './image-url.mjs';
@@ -510,7 +510,9 @@ export function buildToolTailReminder(policy, isNativeTool) {
   return activeToolNames
     ? '\n\n[Tool Protocol Reminder]\nUpstream native/internal function-calling channels are disabled (`INVALID_ARGUMENT: function does not exist`). Never invoke tools through native/internal tool channels; to call `' +
       activeToolNames +
-      '`, write a literal plain-text Markdown ```tool_call fenced JSON block in your visible assistant response. When you call a tool, start your visible reply with that block and write no preamble sentence before it; anything written to a native tool channel is lost. Stop immediately after your tool_call block(s) and never emit [Caller tool result] yourself.'
+      '`, write a literal plain-text Markdown ```tool_call fenced JSON block in your visible assistant response. When you call a tool, start your visible reply with that block and write no preamble sentence before it; anything written to a native tool channel is lost.' +
+      (rawToolBlocksEnabled() ? ' Send multi-line or quoted strings as raw blocks, not escaped JSON.' : '') +
+      ' Stop immediately after your tool_call block(s) and never emit [Caller tool result] yourself.'
     : '';
 }
 

@@ -7,6 +7,7 @@ const bounded = (value, min, max) =>
 // Fixed protocol reason strings only; arbitrary GOAWAY opaque data is never retained.
 export const KNOWN_GOAWAY_REASONS = new Set(['too_many_pings']);
 const TOOL_PROTOCOL_REASONS = new Set([
+  'raw_block_mismatch',
   'opening_fence',
   'closing_fence',
   'hallucinated_caller_result',
@@ -132,6 +133,9 @@ export function safeNativeEvidence(value) {
     ...(bounded(value.outputToolCalls, 0, 32) !== null ? { outputToolCalls: value.outputToolCalls } : {}),
     ...(nativeCompletenessState !== null ? { nativeCompletenessState } : {}),
     ...(toolProtocolReason ? { toolProtocolReason } : {}),
+    ...(value.toolLimitReason === 'bytes' ? { toolLimitReason: 'bytes' } : {}),
+    ...(value.toolCallLimitReached === true ? { toolCallLimitReached: true } : {}),
+    ...(bounded(value.rawToolBlockCalls, 1, 32) !== null ? { rawToolBlockCalls: value.rawToolBlockCalls } : {}),
     ...(value.toolErrorEarlyStop === true ? { toolErrorEarlyStop: true } : {}),
     ...(emptyResponseReason ? { emptyResponseReason } : {}),
     ...(nativeTextBytes !== null ? { nativeTextBytes } : {}),

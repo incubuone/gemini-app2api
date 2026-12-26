@@ -35,25 +35,34 @@ test("new conversations start on the least-used account", async () => {
   assert.equal(await turn(pool, "s1"), "b");
 });
 
-test("a long conversation stays put within the gap, then moves and levels the pool", async () => {
+test("a long conversation stays on its account however far ahead it gets", async () => {
   const { pool } = setup({ a: 20, b: 20, c: 20, d: 20 });
   const used = [];
   for (let i = 0; i < 80; i++) used.push(await turn(pool, "long"));
-  assert.equal(new Set(used.slice(0, 10)).size, 1);
-  const moves = used.filter((id, i) => i && id !== used[i - 1]).length;
-  assert.ok(moves >= 3 && moves <= 10, `moves=${moves}`);
-  const counts = ["a", "b", "c", "d"].map(id => used.filter(x => x === id).length);
-  assert.ok(Math.max(...counts) - Math.min(...counts) <= 10, counts.join());
-  assert.equal(pool.failovers.length, 0, "balancing moves are not failovers");
+  assert.equal(new Set(used).size, 1);
+  assert.notEqual(await turn(pool, "next"), used[0], "a new conversation avoids the busier account");
+  const ahead = setup({ a: 99, b: 0 }).pool;
+  assert.equal(await turn(ahead, "s", "gemini-neon", { preferredAccountId: "a" }), "a");
 });
 
-test("a pinned continuation account is released once it is far ahead, also through reserved slots", async () => {
-  const { pool } = setup({ a: 60, b: 20 });
-  assert.equal(await turn(pool, "s", "gemini-neon", { preferredAccountId: "a" }), "b");
+test("a pinned account is released once its quota is used up, also through reserved slots", async () => {
+  const { pool, accounts } = setup({ a: 60, b: 70 });
+  assert.equal(await turn(pool, "s"), "a");
+  accounts[0].quota.usageRows = [row(100)];
   const slot = pool.reserveSlot("gemini-neon", { preferredAccountId: "a" });
   assert.equal(slot.accountId, "b"); slot.release();
-  const close = setup({ a: 25, b: 20 }).pool;
-  assert.equal(await turn(close, "s", "gemini-neon", { preferredAccountId: "a" }), "a");
+  assert.equal(await turn(pool, "s"), "b");
+  assert.equal(await turn(pool, "s"), "b");
+  assert.equal(pool.failovers.length, 0, "a planned move is not a failover");
+  const full = setup({ a: 100, b: 100 }).pool;
+  assert.equal(await turn(full, "s", "gemini-neon", { preferredAccountId: "a" }), "a");
+});
+
+test("a used-up account is not picked just because the others are busy", async () => {
+  const { pool } = setup({ a: 100, b: 98 });
+  const slot = pool.reserveSlot("gemini-neon");
+  assert.equal(slot.accountId, "b");
+  assert.equal(await turn(pool, "s"), "b"); slot.release();
 });
 
 test("balancing respects tier conservation and leaves media routes alone", async () => {

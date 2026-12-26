@@ -397,7 +397,7 @@ test('Responses function_call_output accepts array output with input_text/input_
   const body = await res.json();
   assert.equal(body.output[0].content[0].text, 'OK');
   assert.equal(uploadedCount, 1);
-  assert.ok(body.usage.input_tokens >= 258 && body.usage.input_tokens < 1000, `expected compact tool-image token estimate, got ${body.usage.input_tokens}`);
+  assert.ok(body.usage.input_tokens >= 258 && body.usage.input_tokens < 1100, `expected compact tool-image token estimate, got ${body.usage.input_tokens}`);
 
   // 11. Partial NATIVE_IMAGE_UPLOAD_RESET preserves already-uploaded images via onUploaded and retries remaining sequentially.
   const fRetry = await fixture({ accountCount: 2, allowAutomaticRecovery: true, turns: [{ text: 'RECOVERED', mode: 3 }] });

@@ -31,8 +31,65 @@ export const TOOL_JSON_REASONS = Object.freeze([
   'nonfinite_number',
   'invalid_surrogate',
   'limit_exceeded',
+  'raw_block_mismatch',
   'invalid_syntax',
 ]);
+
+// Optional verbatim string blocks: code and file contents travel inside the tool
+// fence without JSON escaping and are referenced as {"$raw":"TAG"}. Off by default.
+export const rawToolBlocksEnabled = () => process.env.GATEWAY_RAW_TOOL_BLOCKS === '1';
+const RAW_BLOCK_OPEN_RE = /^<<<([A-Za-z0-9_]{1,32})[ \t]*$/;
+const rawReference = value => plainObject(value) && Object.keys(value).length === 1 && typeof value.$raw === 'string';
+
+const rawBlockFault = reason => {
+  const error = protocolError('INVALID_TOOL_JSON', 502);
+  error.toolProtocolReason = reason;
+  return error;
+};
+
+/** Every reference needs a block and every block a reference. */
+function fillRawBlocks(args, blocks) {
+  const used = new Set();
+  const fill = value => {
+    if (rawReference(value)) {
+      if (!blocks.has(value.$raw)) throw rawBlockFault('raw_block_mismatch');
+      used.add(value.$raw);
+      const text = blocks.get(value.$raw);
+      if (!text.isWellFormed()) throw rawBlockFault('invalid_surrogate');
+      return text;
+    }
+    if (value !== null && typeof value === 'object') for (const key of Object.keys(value)) value[key] = fill(value[key]);
+    return value;
+  };
+  const filled = fill(args);
+  if (used.size !== blocks.size) throw rawBlockFault('raw_block_mismatch');
+  return filled;
+}
+
+/** Renders a prior call for history replay, in the shape the model should imitate. */
+function renderToolFence(name, args, rawBlocks) {
+  const blocks = [];
+  let literalReference = false;
+  const lift = value => {
+    if (rawReference(value)) literalReference = true;
+    if (typeof value === 'string') {
+      // A trailing CR would merge with the terminator's line break.
+      if (!/[\n"\\]/.test(value) || value.endsWith('\r')) return value;
+      const lines = new Set(value.split('\n').map(line => line.trimEnd()));
+      let index = blocks.length + 1;
+      while (lines.has('B' + index) || blocks.some(block => block.tag === 'B' + index)) index++;
+      blocks.push({ tag: 'B' + index, value });
+      return { $raw: 'B' + index };
+    }
+    if (Array.isArray(value)) return value.map(lift);
+    if (value !== null && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, lift(item)]));
+    return value;
+  };
+  let lifted = rawBlocks ? lift(args) : args;
+  if (literalReference) { lifted = args; blocks.length = 0; }
+  return ['```tool_call', JSON.stringify({ name, arguments: lifted }),
+    ...blocks.map(({ tag, value }) => `<<<${tag}\n${value}\n${tag}`), '```'].join('\n');
+}
 
 const JSON_SCALAR_RE = /(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/y;
 const HEX4_RE = /[0-9a-fA-F]{4}/y;
@@ -200,7 +257,7 @@ export function validateToolCompletion(calls, policy) {
   if ((policy.choice === 'required' || policy.forced) && !calls.length) fail('TOOL_CHOICE_NOT_SATISFIED', 502);
 }
 
-export function buildToolInstruction(tools = [], choice = 'auto', { policy: precompiledPolicy } = {}) {
+export function buildToolInstruction(tools = [], choice = 'auto', { policy: precompiledPolicy, rawBlocks = rawToolBlocksEnabled() } = {}) {
   const policy = isCompiledToolPolicy(precompiledPolicy) ? precompiledPolicy : compileToolPolicy(tools, choice);
   if (!policy.enabled) return 'Answer the latest user request now as the assistant. If caller tool results are present, use them to complete your answer; do not wait for another user message. Never invent tool outputs. Never emit transcript role markers such as [Caller tool result], [User], or [Assistant]. Tool calls are prohibited for this turn. Do not emit a tool_call fence. For literal examples use a json fence.';
   const serializedTools = compiledPolicyMeta.get(policy).serializedTools;
@@ -214,6 +271,18 @@ export function buildToolInstruction(tools = [], choice = 'auto', { policy: prec
     '{"name":"declared_name","arguments":{}}',
     '```',
     'Arguments must be a JSON object matching the declared schema. Emit one strict UTF-8 JSON object per tool_call block with properly escaped strings (for multiple calls, use separate tool_call blocks; no trailing commas or raw newlines in strings). Never invent tools or results.',
+    ...(rawBlocks ? [
+      'RAW BLOCKS: never JSON-escape a string that spans lines or contains quotes or backslashes (file contents, code, patches, regexes, shell scripts). Put {"$raw":"B1"} in its place and write the text verbatim after the JSON, before the closing fence:',
+      '```tool_call',
+      '{"name":"declared_name","arguments":{"content":{"$raw":"B1"}}}',
+      '<<<B1',
+      'const digits = /\\d+/;',
+      'console.log("verbatim");',
+      'B1',
+      '```',
+      'A block ends at a line holding only its tag. The line break just before that line is not part of the value; add an empty line when the value must end with a newline. Use a different tag for each block, one that never stands alone on a line of the content.',
+    ] : []),
+    `At most ${TOOL_LIMITS.calls} tool_call blocks per reply; extras are discarded.`,
     'Only the caller executes tools. Wait for linked caller tool results before using results.',
     'After emitting your tool_call block(s), STOP your response immediately. Never emit, simulate, or echo [Caller tool result], [User], [Assistant], or any transcript role markers.',
     'A standalone top-level tool_call fence is reserved for actual requests; use json fences for literal examples. Inline references are text.',
@@ -234,7 +303,7 @@ export function formatCallerToolResult({ toolCallId, content, callIndex = undefi
 }
 
 /** Full replay only. Never truncate history (especially call/result links). */
-export function flattenMessages(messages = [], { maxChars = 3_500_000 } = {}) {
+export function flattenMessages(messages = [], { maxChars = 3_500_000, rawBlocks = rawToolBlocksEnabled() } = {}) {
   if (!Array.isArray(messages) || !messages.length) fail('MESSAGES_REQUIRED');
   const systems = [], transcript = [];
   let callLinks = new Map();
@@ -248,8 +317,7 @@ export function flattenMessages(messages = [], { maxChars = 3_500_000 } = {}) {
       callLinks = new Map(calls.map((call, index) => [call.id, { callIndex: index, name: call.function.name }]));
       // Models imitate their own transcript. Replay prior calls in the one format the
       // splitter accepts, so an imitation is a real call instead of inert visible text.
-      const fences = calls.map(call => '```tool_call\n' +
-        JSON.stringify({ name: call.function.name, arguments: parseBoundedJson(call.function.arguments) }) + '\n```');
+      const fences = calls.map(call => renderToolFence(call.function.name, parseBoundedJson(call.function.arguments), rawBlocks));
       transcript.push(['[Assistant]', ...(content || !fences.length ? [content] : []), ...fences].join('\n'));
     } else if (message.role === 'tool') {
       // JSON quoting prevents caller text from escaping delimiters; the caller is
@@ -403,11 +471,12 @@ function matchUrlPreviewTrigger(str, i) {
   return partial ? 'partial' : 'none';
 }
 
-export function createToolCallSplitter({ newId = () => 'call_' + crypto.randomBytes(12).toString('hex'), policy = compileToolPolicy([]), onStripSpan = null, stripGroundingSpans = true } = {}) {
-  let pending = '', scanned = 0, seen = 0, closed = false, suppressed = false, bytes = 0, consumedChars = 0;
+export function createToolCallSplitter({ newId = () => 'call_' + crypto.randomBytes(12).toString('hex'), policy = compileToolPolicy([]), onStripSpan = null, stripGroundingSpans = true, rawBlocks = rawToolBlocksEnabled() } = {}) {
+  let pending = '', scanned = 0, seen = 0, closed = false, suppressed = false, callLimitReached = false, bytes = 0, consumedChars = 0;
   let mode = 'text', marker = '`', fenceLength = 3, toolBody = '', toolBytes = 0, headerBytes = 0, inlineTicks = 0;
   let hasVisibleContent = false, leadingWhitespace = '', heldMarkerLine = null, heldMarkerOffset = 0;
   const ids = new Set();
+  let blocks = new Map(), rawTag = null, rawBody = '';
   const pushContent = (events, chunk) => {
     if (!chunk) return;
     if (!hasVisibleContent && seen === 0) {
@@ -438,11 +507,24 @@ export function createToolCallSplitter({ newId = () => 'call_' + crypto.randomBy
     }
     suppressed = true;
   };
+  const failToolBytes = () => {
+    const error = protocolError('TOOL_SIZE_LIMIT', 502);
+    error.toolLimitReason = 'bytes';
+    throw error;
+  };
   const emitCall = events => {
+    // Keep the calls already accepted and drop the rest of the reply: the caller runs
+    // them and the model asks for the remainder in its next turn.
+    if (seen >= TOOL_LIMITS.calls) {
+      suppressed = true;
+      callLimitReached = true;
+      return;
+    }
     const parsed = parseBoundedJson(toolBody.trim(), { status: 502 });
     if (!plainObject(parsed) || Object.keys(parsed).some(k => !['name', 'arguments'].includes(k)) || typeof parsed.name !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(parsed.name) || !plainObject(parsed.arguments)) fail('INVALID_TOOL_CALL', 502);
-    validateToolCall(parsed.name, parsed.arguments, policy);
-    if (++seen > TOOL_LIMITS.calls) fail('TOOL_SIZE_LIMIT', 502);
+    const args = rawBlocks ? fillRawBlocks(parsed.arguments, blocks) : parsed.arguments;
+    validateToolCall(parsed.name, args, policy);
+    seen++;
     const id = newId();
     if (typeof id !== 'string' || !/^call_[A-Za-z0-9_-]{1,200}$/.test(id) || ids.has(id)) fail('INVALID_TOOL_CALL_ID', 502);
     ids.add(id);
@@ -450,7 +532,10 @@ export function createToolCallSplitter({ newId = () => 'call_' + crypto.randomBy
       events.push({ type: 'content', text: leadingWhitespace });
       leadingWhitespace = '';
     }
-    events.push({ type: 'call', call: { id, type: 'function', function: { name: parsed.name, arguments: JSON.stringify(parsed.arguments) } } });
+    const call = { id, type: 'function', function: { name: parsed.name, arguments: JSON.stringify(args) } };
+    // Telemetry only: non-enumerable so it never reaches a response body.
+    if (blocks.size) Object.defineProperty(call, 'usedRawBlocks', { value: true });
+    events.push({ type: 'call', call });
   };
   const scanInlineText = (text, raw, eol, events, { interrupted = false, allowToolFence = true, persistTicks = true, rawOffset = 0 } = {}) => {
     let ticks = persistTicks ? inlineTicks : 0;
@@ -561,6 +646,20 @@ export function createToolCallSplitter({ newId = () => 'call_' + crypto.randomBy
     const opening = /^ {0,3}(`{3,}|~{3,})/.exec(text);
     const run = opening?.[1], info = opening ? text.slice(opening[0].length) : '';
     if (mode === 'tool') {
+      // Inside a raw block fences are plain content until the tag line.
+      const rawOpen = rawTag === null && rawBlocks ? RAW_BLOCK_OPEN_RE.exec(text) : null;
+      if (rawTag !== null || rawOpen) {
+        if (rawOpen) {
+          if (blocks.has(rawOpen[1])) throw rawBlockFault('raw_block_mismatch');
+          rawTag = rawOpen[1];
+        } else if (text.trimEnd() === rawTag) {
+          blocks.set(rawTag, rawBody.replace(/\r?\n$/, ''));
+          rawTag = null; rawBody = '';
+        } else rawBody += raw;
+        toolBytes += Buffer.byteLength(raw);
+        if (toolBytes > TOOL_LIMITS.bytes + 4) failToolBytes();
+        return;
+      }
       if (run?.[0] === '`' && run.length >= fenceLength) {
         // JSON/name/schema validation, not incidental Markdown suffix layout,
         // authorizes the call. Never scan the suffix again as another request.
@@ -570,15 +669,17 @@ export function createToolCallSplitter({ newId = () => 'call_' + crypto.randomBy
           if (err && typeof err === 'object') err.postFenceOffset = lineStartOffset + opening[0].length;
           throw err;
         }
-        mode = 'text'; toolBody = ''; toolBytes = 0; inlineTicks = 0;
+        mode = 'text'; toolBody = ''; toolBytes = 0; inlineTicks = 0; blocks = new Map();
+        if (suppressed) return;
         if (info.trim()) {
           scanInlineText(info, info + eol, eol, events, { interrupted, allowToolFence: false, persistTicks: false, rawOffset: lineStartOffset + opening[0].length });
         } else if (eol) pushContent(events, eol);
         return;
       }
       if (run?.[0] === '`' && info.trim()) malformed('closing_fence');
+      if (blocks.size && text.trim()) throw rawBlockFault('raw_block_mismatch');
       toolBody += raw; toolBytes += Buffer.byteLength(raw);
-      if (toolBytes > TOOL_LIMITS.bytes + 4) fail('TOOL_SIZE_LIMIT', 502);
+      if (toolBytes > TOOL_LIMITS.bytes + 4) failToolBytes();
       return;
     }
     if (mode === 'ordinary') {
@@ -693,7 +794,7 @@ export function createToolCallSplitter({ newId = () => 'call_' + crypto.randomBy
       leadingWhitespace = '';
     }
     if (mode === 'tool') {
-      if (headerBytes + toolBytes + Buffer.byteLength(pending) > TOOL_LIMITS.bytes) fail('TOOL_SIZE_LIMIT', 502);
+      if (headerBytes + toolBytes + Buffer.byteLength(pending) > TOOL_LIMITS.bytes) failToolBytes();
       if (final) fail('TRUNCATED_TOOL_CALL', 502);
     }
     return events;
@@ -875,6 +976,8 @@ export function createToolCallSplitter({ newId = () => 'call_' + crypto.randomBy
     },
     get toolCallCount() { return seen; },
     get suppressed() { return suppressed; },
+    get callLimitReached() { return callLimitReached; },
+    get inRawBlock() { return rawTag !== null; },
     get state() { return suppressed ? 'suppressed' : mode === 'tool' ? 'tool_fence' : mode === 'ordinary' ? 'ordinary_fence' : 'text'; },
   };
 }

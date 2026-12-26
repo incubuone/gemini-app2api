@@ -58,6 +58,8 @@ export const productTests = Object.freeze([
   'test/gateway-prompt-budget.test.mjs',
   'test/gateway-prompt-tool-schema.test.mjs',
   'test/gateway-quota-failover.test.mjs',
+  'test/gateway-raw-tool-blocks.test.mjs',
+  'test/gateway-tool-limit-reset-backoff.test.mjs',
   'test/gateway-quota-refresh-jobs.test.mjs',
   'test/gateway-quota-transport.test.mjs',
   'test/gateway-quota.test.mjs',
