@@ -13,6 +13,8 @@ node scripts/run-offline-product.mjs --run --file=test/gateway-sdk.test.mjs
 
 `npm test` and `npm run test:product` invoke this runner. Direct Node invocation is also supported when running with `--ignore-scripts` discipline.
 
+The suite expects a POSIX host and does not pass natively on Windows. `npm run test:linux` runs the same runner in a `node:22-bookworm` container with networking disabled (`npm run test:linux -- --file=<listed-path>` for one file). It needs Docker and an installed `node_modules/openai`; only files git would commit are copied in, with CRLF checkouts normalized to LF. Windows-specific behavior is covered separately by `node --test test/gateway-win32-compat.test.mjs` on the host.
+
 `scripts/offline-product-tests.mjs` explicitly enumerates all **68** product test files rather than discovering files via shell globs. Adding a new test file requires adding it to the reviewed manifest and release file list.
 
 For each run, `scripts/run-offline-product.mjs`:

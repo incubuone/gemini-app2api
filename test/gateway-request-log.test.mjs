@@ -98,6 +98,9 @@ test("gateway seeds overview requests from the persisted log while metrics stay 
   assert.equal(overview.requests[0].errorCode, "NATIVE_STREAM_RESET");
   assert.equal(overview.metrics.requests, 0);
   assert.equal(overview.metrics.errors, 0);
+  // Latency follows the same process scope as the counters above.
+  assert.equal(overview.metrics.p50Ms, null);
+  assert.equal(overview.metrics.p95Ms, null);
 });
 
 test("a completed chat request is appended to the persisted request log", async (t) => {
@@ -112,6 +115,7 @@ test("a completed chat request is appended to the persisted request log", async 
 
   const overviewRow = f.app.overview().requests[0];
   assert.ok(overviewRow?.id);
+  assert.equal(f.app.overview().metrics.p50Ms, overviewRow.durationMs);
   const loaded = new RequestLogStore({ directory: f.store.directory }).loadRecent();
   assert.deepEqual(loaded.map((e) => e.id), [overviewRow.id]);
   assert.equal(loaded[0].status, 200);

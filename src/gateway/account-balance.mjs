@@ -1,8 +1,17 @@
-// Optional usage-aware balancing between accounts of the same tier.
+// Usage-aware balancing between accounts, on by default in the server.
 //
-// With balancing on, new conversations start on the least-used account. A running
-// conversation stays on its account so the upstream continuation can be reused, and
-// moves only once that account's quota is used up.
+// With balancing on, new conversations start on the least-used account of the preferred
+// tier. A running conversation stays on its account so the upstream continuation can be
+// reused, and moves only once that account's quota is used up.
+import { fault } from "./state.mjs";
+
+/** The server balances by default; only an explicit "0" turns it off. */
+export function parseBalanceAccountsEnv(value) {
+  if (value === undefined) return true;
+  if (value !== "0" && value !== "1") throw fault("INVALID_BALANCE_ACCOUNTS");
+  return value === "1";
+}
+
 export const EXHAUSTED_PERCENT = 100;
 export const BALANCE_REFRESH_MS = 180000;
 const IN_FLIGHT_PERCENT = 3;
@@ -48,12 +57,18 @@ export class AccountBalancer {
   exhausted(account) {
     return (usedPercent(account, this.now()) ?? 0) >= EXHAUSTED_PERCENT;
   }
-  shouldMove(pinned, peers) {
-    return this.exhausted(pinned) && peers.some(account => account.id !== pinned.id && !this.exhausted(account));
+  /** Accounts with quota left, or all of them when none has. Used-up ones are refreshed
+   * here: they are no longer dispatched, so nothing else would notice their quota coming back. */
+  usable(accounts) {
+    const rest = accounts.filter(account => {
+      if (!this.exhausted(account)) return true;
+      this.#refreshIfStale(account, this.#entry(account));
+      return false;
+    });
+    return rest.length ? rest : accounts;
   }
   pick(accounts, inFlight) {
-    const usable = accounts.filter(account => !this.exhausted(account));
-    const candidates = usable.length ? usable : accounts;
+    const candidates = this.usable(accounts);
     const scores = this.scores(candidates);
     const load = account => scores.get(account.id) + inFlight(account.id) * IN_FLIGHT_PERCENT;
     const lowest = Math.min(...candidates.map(load));
@@ -62,8 +77,12 @@ export class AccountBalancer {
   }
   /** Count a dispatched turn and refresh the snapshot when it is stale. Never throws or blocks. */
   recordTurn(account, model) {
-    const entry = this.#entry(account), now = this.now();
+    const entry = this.#entry(account);
     entry.percent += turnPercent(model);
+    this.#refreshIfStale(account, entry);
+  }
+  #refreshIfStale(account, entry) {
+    const now = this.now();
     const usageMs = Date.parse(entry.usageAt ?? "") || 0;
     if (!this.refreshUsage || now - Math.max(usageMs, entry.attemptAt) < this.refreshMs) return;
     entry.attemptAt = now;

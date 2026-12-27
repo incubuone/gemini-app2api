@@ -558,7 +558,7 @@ function poolPulseGrid() {
       el('div', { class: 'segmented-bar', 'aria-hidden': true }, currentUsages.length ? currentUsages.map((pct, idx) => el('span', { style: `width:${pct / Math.max(1, currentUsages.length)}%;background:${idx % 2 ? 'var(--teal)' : 'var(--accent)'}` })) : el('span', { style: 'width:100%;background:var(--border)' }))),
     el('article', { class: 'pulse-card' },
       el('div', { class: 'pulse-head' }, el('span', {}, L('REQUESTS', '請求統計', '请求统计')), el('span', { class: 'mono pulse-accent' }, m.requests > 0 && finite(m.successRate) ? `${num(m.successRate)}% OK` : L('No samples', '未有樣本'))),
-      el('div', { class: 'pulse-main' }, el('span', { class: 'pulse-value number' }, num(m.requests), el('small', {}, L(' reqs', ' 請求'))), el('span', { class: 'pulse-sub number' }, sample.length ? `P50 ${duration(m.p50Ms)} · P95 ${duration(m.p95Ms)}` : L('No timing data yet', '未有耗時資料', '暂无耗时数据'))),
+      el('div', { class: 'pulse-main' }, el('span', { class: 'pulse-value number' }, num(m.requests), el('small', {}, L(' reqs', ' 請求'))), el('span', { class: 'pulse-sub number' }, finite(m.p50Ms) ? `P50 ${duration(m.p50Ms)} · P95 ${duration(m.p95Ms)}` : L('No timing data yet', '未有耗時資料', '暂无耗时数据'))),
       el('div', { class: 'spark-bars', 'aria-hidden': true }, sample.length ? sample.map(r => el('i', { class: Number(r.status) >= 400 ? 'err' : null, style: `height:${Math.max(14, Math.round((r.durationMs / maxMs) * 100))}%` })) : el('i', { style: 'height:18%;opacity:0.25' }))),
     historyPulse());
 }

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { AccountPool } from "../src/gateway/pool.mjs";
-import { AccountBalancer, usedPercent } from "../src/gateway/account-balance.mjs";
+import { AccountBalancer, parseBalanceAccountsEnv, usedPercent } from "../src/gateway/account-balance.mjs";
 import { safeSubscription } from "../src/gateway/subscription.mjs";
 import { officialSub } from "./helpers/gateway-subscription-helpers.mjs";
 
@@ -73,6 +73,29 @@ test("balancing respects tier conservation and leaves media routes alone", async
   assert.equal(await turn(media, "m", "gemini-neon", { preferredAccountId: "a", preferTierOrder: "high_first" }), "a");
 });
 
+test("a used-up preferred tier does not hide another tier that still has quota", async () => {
+  // gemini-helium prefers the lowest tier; three spent Plus accounts must not eat every attempt.
+  const spent = setup({ p1: 100, p2: 100, p3: 100, a: 5 }, { plus: ["p1", "p2", "p3"] }).pool;
+  const slot = spent.reserveSlot("gemini-helium");
+  assert.equal(slot.accountId, "a"); slot.release();
+  assert.equal(await turn(spent, "h", "gemini-helium"), "a");
+  const { pool, accounts } = setup({ plus: 60, a: 10 }, { plus: ["plus"] });
+  assert.equal(await turn(pool, "s", "gemini-helium"), "plus");
+  accounts[0].quota.usageRows = [row(100)];
+  assert.equal(await turn(pool, "s", "gemini-helium"), "a");
+  assert.equal(pool.failovers.length, 0);
+});
+
+test("a used-up account is still refreshed, so a row without a reset time cannot bench it for good", async () => {
+  const calls = [];
+  const { pool, accounts, advance } = setup({ a: 100, b: 10 }, { refreshUsage: async id => { calls.push(id); } });
+  accounts[0].quota.usageRows = [{ ...row(100), providerTimestamp: null }];
+  advance(180001);
+  assert.equal(await turn(pool, "s"), "b");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls.filter(id => id === "a"), ["a"]);
+});
+
 test("concurrent conversations spread out and unknown usage does not attract everything", async () => {
   const { pool } = setup({ a: 20, b: 20, c: 20 });
   const slots = [1, 2, 3].map(() => pool.reserveSlot("gemini-neon"));
@@ -97,7 +120,14 @@ test("usage refresh is throttled, non-blocking, tolerant of failures and resets 
   assert.equal(balancer.scores(accounts).get("a"), 22);
 });
 
-test("balancing is off by default and keeps the sticky account", async () => {
+test("the server balances unless GATEWAY_BALANCE_ACCOUNTS is 0", () => {
+  assert.equal(parseBalanceAccountsEnv(undefined), true);
+  assert.equal(parseBalanceAccountsEnv("1"), true);
+  assert.equal(parseBalanceAccountsEnv("0"), false);
+  for (const bad of ["", "true", "2"]) assert.throws(() => parseBalanceAccountsEnv(bad), { code: "INVALID_BALANCE_ACCOUNTS" });
+});
+
+test("a pool not asked to balance keeps the sticky account", async () => {
   const { pool } = setup({ a: 95, b: 0 }, { pool: { balanceAccounts: false } });
   assert.equal(await turn(pool, "s"), "a");
   assert.equal(await turn(pool, "s"), "a");

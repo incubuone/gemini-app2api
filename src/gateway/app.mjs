@@ -161,6 +161,8 @@ export function createGateway({
   const requestLog = new RequestLogStore({ directory: store.directory });
   const startedAt = Date.now(),
     requests = requestLog.loadRecent(REQUEST_LOG_SEED_LIMIT),
+    // Reloaded history is listed, but process metrics must not count it.
+    restoredRequests = new WeakSet(requests),
     audit = [];
   let active = 0,
     inFlightBodyBytes = 0,
@@ -348,11 +350,11 @@ export function createGateway({
     };
   };
   const overview = () => {
-    const times = requests.map((r) => r.durationMs).sort((a, b) => a - b),
+    const times = requests.filter((r) => !restoredRequests.has(r)).map((r) => r.durationMs).sort((a, b) => a - b),
       quantile = (p) =>
         times.length
           ? times[Math.min(times.length - 1, Math.floor(times.length * p))]
-          : 0;
+          : null;
     return {
       version: PACKAGE_VERSION,
       uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),

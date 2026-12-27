@@ -19,6 +19,7 @@ import { resolveNativeSearchMaxPromptBytes } from "./openai-contract.mjs";
 import { resolvePromptToolLimitsEnv } from "./prompt-tool-schema.mjs";
 import { loadLocalEnvironment } from "./gateway/environment.mjs";
 import { parseRoutingAccountIds } from './gateway/routing-policy.mjs';
+import { parseBalanceAccountsEnv } from './gateway/account-balance.mjs';
 import { HTTP2_PING_INTERVAL_ENV, parseHttp2PingIntervalEnv } from './gateway/native-transport.mjs';
 import { resolvePrefixCacheLimitsEnv, resolvePrefixCacheTtlEnv } from './gateway/continuation-cache.mjs';
 
@@ -130,8 +131,7 @@ try {
   if (emptyFailover !== undefined && !["0", "1"].includes(emptyFailover)) throw fault("INVALID_EMPTY_RESPONSE_FAILOVER");
   const automaticRecovery = process.env.GATEWAY_AUTOMATIC_RECOVERY;
   if (automaticRecovery !== undefined && !['0', '1'].includes(automaticRecovery)) throw fault('INVALID_AUTOMATIC_RECOVERY');
-  const balanceAccounts = process.env.GATEWAY_BALANCE_ACCOUNTS;
-  if (balanceAccounts !== undefined && !['0', '1'].includes(balanceAccounts)) throw fault('INVALID_BALANCE_ACCOUNTS');
+  const balanceAccounts = parseBalanceAccountsEnv(process.env.GATEWAY_BALANCE_ACCOUNTS);
   const rawToolBlocks = process.env.GATEWAY_RAW_TOOL_BLOCKS;
   if (rawToolBlocks !== undefined && !['', '0', '1'].includes(rawToolBlocks)) throw fault('INVALID_RAW_TOOL_BLOCKS');
   const chatStreamThoughts = parseChatStreamThoughtsEnv(process.env.GATEWAY_CHAT_STREAM_THOUGHTS);
@@ -150,7 +150,7 @@ try {
     allowQuotaFailover: quotaFailover === "1",
     allowEmptyResponseFailover: emptyFailover === "1",
     allowAutomaticRecovery: automaticRecovery === '1',
-    balanceAccounts: balanceAccounts === '1',
+    balanceAccounts,
     routingAccountIds,
     probeHosts,
     callbackPort,

@@ -136,15 +136,17 @@ Extension checks use each package's public npm `latest` metadata, not the gatewa
 | `GATEWAY_CHAT_STREAM_THOUGHTS=1` | Optional opt-in (`0` = off, `1` = on; invalid values fail fast at startup with `INVALID_CHAT_STREAM_THOUGHTS`) to stream verified native field `12.1` thoughts as `delta.reasoning_content` (SSE) / `message.reasoning_content` (JSON) strictly on `/v1/chat/completions` (excluding `/v1/responses`, MCP, Playground, Account Tests, `native_search`, and `native_youtube`). Default off; once thoughts flush, HTTP `200` is committed and post-thought automatic retries (`thoughts_only`, `tool_protocol`, `short_output`, failover) are disabled |
 | `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` | Optional standard outbound HTTP(S) `CONNECT` proxy for Google OAuth and native HTTP/2 RPCs (direct connection when unset); native HTTP/2 turns also send `15s` `PING` + TCP keepalives |
 | `GATEWAY_HTTP2_PING_INTERVAL_MS` | Optional keepalive `PING` cadence for native HTTP/2 turns (`0`, or `1000`–`300000` ms; `0` disables periodic `PING`, out-of-range values fail fast at startup with `INVALID_HTTP2_PING_INTERVAL`). Default `15000`, and a `PING` is only sent when no application `HEADERS`/`DATA` arrived within the interval, so an actively streaming turn sends none |
+| `GATEWAY_BALANCE_ACCOUNTS=0` | Turns off usage-aware balancing (`1` = default, on): when on, new conversations start on the account with the lowest reported usage in the preferred tier, a running conversation moves only once its account is used up, and usage of dispatched accounts is re-read from Google at most every `3` minutes. When off, accounts rotate without looking at quota. Image, music, and video routes are not balanced either way |
+| `GATEWAY_RAW_TOOL_BLOCKS=1` | Optional raw string blocks for multi-line tool arguments (`0` = default, `1` = on). `compose.yaml` turns it on |
 | `GATEWAY_LIVE_VALIDATION=1` | Strict single-attempt validation mode (disables general failover) |
-| `timeoutMs` / `maxConcurrent` | `180,000 ms` / `8` (admin `PATCH` ranges: `1,000–600,000 ms` / `1–64`; per-account concurrency fixed at `2`) |
+| `timeoutMs` / `maxConcurrent` | `180,000 ms` / `8` (admin `PATCH` ranges: `1,000–1,800,000 ms` / `1–64`; per-account concurrency fixed at `2`) |
 | Body / prompt bounds | `4 MiB` HTTP JSON / `4 MiB` rendered UTF-8 prompt (`16 KiB` default for `native_search: true \| "auto"`, configurable via `GATEWAY_NATIVE_SEARCH_MAX_PROMPT_BYTES`; `16 KiB` fixed for `native_youtube: true`); optional `maxPromptBytes` (`0` = off) |
 | Session routing TTL / capacity | `3,600,000 ms` / `256` (admin `PATCH` ranges: `1,000–86,400,000 ms` / `1–4,096`) |
 | `continuation` | `false` only (`true` rejected with `UNSUPPORTED_CONTINUATION`; callers replay full history) |
 
-HTTP server bounds: at most `128` concurrent sockets, `64` headers, `30s` request-body timeout, and `15s` headers timeout (separate from generation `timeoutMs`). Recent request, audit, failover, and session summaries live in bounded RAM only and clear on restart.
+HTTP server bounds: at most `128` concurrent sockets, `64` headers, `30s` request-body timeout, and `15s` headers timeout (separate from generation `timeoutMs`). Recent request metadata (never prompts, replies, or credentials) is also appended to `request-log.ndjson` in the data directory (`10 MiB` per file, two rotated backups) and the latest `200` entries are reloaded on restart; delete those files while the gateway is stopped to clear the history. Audit, failover, and session summaries live in bounded RAM only and clear on restart.
 
-最多 `128` 條並行 socket、`64` 個 headers；HTTP body 接收逾時 `30` 秒、headers `15` 秒。同一 session 可並行處理不同請求，受全局與每帳戶 `2` 個並行上限約束。近期請求與容錯紀錄僅保留於記憶體，重啟即清除。
+最多 `128` 條並行 socket、`64` 個 headers；HTTP body 接收逾時 `30` 秒、headers `15` 秒。同一 session 可並行處理不同請求，受全局與每帳戶 `2` 個並行上限約束。近期請求的中繼資料（不含提示詞、回覆與憑證）另會寫入資料目錄的 `request-log.ndjson`（單檔 `10 MiB`，保留兩份輪替備份），重啟時載入最近 `200` 筆；如需清除，請先停止閘道再刪除這些檔案。稽核、容錯與 session 摘要僅保留於記憶體，重啟即清除。
 
 ### Client stream-idle timeouts and retry behavior
 
@@ -172,9 +174,9 @@ docker compose stop
 unset GATEWAY_ADMIN_PASSWORD
 ```
 
-Or pull the pre-built multi-arch GHCR image (`ghcr.io/shawtim/gemini-app2api:latest`, published for `linux/amd64` and `linux/arm64` on release tags) instead of `docker compose build`—simply set `image: ghcr.io/shawtim/gemini-app2api:latest` or pass `--read-only --cap-drop ALL --security-opt no-new-privileges -p 127.0.0.1:18989:18989 -p 127.0.0.1:18765:18765` to `docker run`.
+Or pull the pre-built multi-arch GHCR image (`ghcr.io/incubuone/gemini-app2api:latest`, published for `linux/amd64` and `linux/arm64` on every push to `main` and on release tags) instead of `docker compose build`—simply set `image: ghcr.io/incubuone/gemini-app2api:latest` or pass `--read-only --cap-drop ALL --security-opt no-new-privileges -p 127.0.0.1:18989:18989 -p 127.0.0.1:18765:18765` to `docker run`.
 
-亦可直接拉取預建多架構 GHCR 映像檔（`ghcr.io/shawtim/gemini-app2api:latest`，隨 Release Tag 發佈 `linux/amd64` 與 `linux/arm64`）取代 `docker compose build`，並維持相同的唯讀根目錄、`--cap-drop ALL` 與僅綁定 `127.0.0.1` 防護。
+亦可直接拉取預建多架構 GHCR 映像檔（`ghcr.io/incubuone/gemini-app2api:latest`，推送到 `main` 或 Release Tag 時發佈 `linux/amd64` 與 `linux/arm64`）取代 `docker compose build`，並維持相同的唯讀根目錄、`--cap-drop ALL` 與僅綁定 `127.0.0.1` 防護。
 
 To publish on a custom host port, set `GATEWAY_PUBLISHED_PORT` in your untracked `.env`:
 

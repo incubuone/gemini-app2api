@@ -104,6 +104,7 @@ const fixed = [
   "test/docker-copy-closure-offline.mjs",
   "test/historical-entry-gate-offline.mjs",
   "docs/CURRENT_CONTRACT_TESTS.md",
+  "scripts/run-linux-tests.mjs",
   "scripts/run-current-contract.mjs",
   "scripts/run-offline-product.mjs",
   "scripts/run-parallel.mjs",

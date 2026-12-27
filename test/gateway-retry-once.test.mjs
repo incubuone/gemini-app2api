@@ -57,6 +57,7 @@ test('identical reset requests can retry immediately without admin grants; each 
 for (const route of ['chat', 'responses']) for (const stream of [false, true]) {
   test(`${route} stream=${stream}: exhausted zero-output failure is terminal, but a deliberate later request needs no cooldown`, async t => {
     const f = await fixture({ ...recovery, accountCount: 4, turns: [...Array.from({ length: 4 }, reset), 'Recovered'] }); t.after(f.close);
+    f.app.pool.streamResetBackoffMs = [0];
     const body = route === 'responses' ? { model: input.model, input: input.messages[0].content, stream } : { ...input, stream };
     const post = () => f.api(route === 'responses' ? '/v1/responses' : '/v1/chat/completions', { method: 'POST', body, headers });
     const first = await post(); assert.equal(first.status, route === 'responses' ? 400 : 422);
@@ -75,6 +76,7 @@ for (const route of ['chat', 'responses']) for (const stream of [false, true]) {
 
 test('a reset followed by terminal model downgrade is not regenerated in that request and creates no future lock', async t => {
   const f = await fixture({ ...recovery, turns: [reset(), { text: 'Wrong model', mode: 6 }, 'Explicit later request'] }); t.after(f.close);
+  f.app.pool.streamResetBackoffMs = [0];
   const failed = await send(f); assert.equal(failed.status, 502);
   assert.equal((await failed.json()).error.code, 'MODEL_DOWNGRADE_REJECTED'); assert.equal(f.seen.length, 2);
   const next = await send(f); assert.equal(next.status, 200); assert.match(await next.text(), /Explicit later request/); assert.equal(f.seen.length, 3);
@@ -82,6 +84,7 @@ test('a reset followed by terminal model downgrade is not regenerated in that re
 
 test('changed input and then identical input remain allowed after exhausted recovery; no terminal lock is overwritten or consulted', async t => {
   const f = await fixture({ ...recovery, turns: [...Array.from({ length: 3 }, reset), { text: 'Wrong model', mode: 6 }, 'Changed response', 'Original response'] }); t.after(f.close);
+  f.app.pool.streamResetBackoffMs = [0];
   const failed = await send(f); assert.equal(failed.status, 502); await failed.text(); assert.equal(f.seen.length, 4);
   const changed = await f.api('/v1/chat/completions', { method: 'POST', headers, body: { ...input, messages: [{ role: 'user', content: 'Different input' }] } });
   assert.equal(changed.status, 200); assert.match(await changed.text(), /Changed response/);

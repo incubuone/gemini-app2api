@@ -143,7 +143,7 @@ function overviewModelTelemetry() {
 
 function overviewPage() {
   const o = S.overview, m = o.metrics, accounts = S.accounts || o.accounts, routing = localRoutingState(), evidence = modelEvidence(accounts);
-  const samples = o.requests.some(r => finite(r.durationMs));
+  const samples = finite(m.p50Ms);
   const count = category => accounts.filter(a => accountAttentionReasons(a).some(r => r.category === category)).length;
   const attention = (label, category, tone) => btn([el('span', {}, label), el('strong', { class: 'number' }, num(count(category)))], () => { S.accountCategory = category; S.accountAttention = category === 'action'; S.accountStatus = ''; S.accountQuickFilter = ''; S.accountPlan = ''; hooks.goto('accounts'); }, { class: `attention-tile ${tone}`, 'data-overview-category': category });
   const setupNeeded = !accounts.some(a => a.enabled && (a.authenticationStatus === 'signed_in' || a.status === 'ready')) || !o.keyCount;
@@ -473,7 +473,7 @@ function updatePanel() {
     el('div', { class: 'actions' },
       el('a', { class: 'button', target: '_blank', rel: 'noopener noreferrer', href: GITHUB_REPO_URL + '/releases/latest' }, L('Release notes ↗', '版本說明 ↗', '版本说明 ↗')),
       btn(L('Copy Git fetch command', '複製 Git 下載指令', '复制 Git 下载命令'), () => copy('git fetch origin --tags'), { id: 'copy-update-git' }),
-      btn(L('Copy GHCR pull command', '複製 Docker 映像檔下載指令', '复制 Docker 镜像下载命令'), () => copy('docker pull ghcr.io/shawtim/gemini-app2api:latest'), { id: 'copy-update-docker' })))),
+      btn(L('Copy GHCR pull command', '複製 Docker 映像檔下載指令', '复制 Docker 镜像下载命令'), () => copy('docker pull ghcr.io/incubuone/gemini-app2api:latest'), { id: 'copy-update-docker' })))),
     btn(L('Check for updates', '檢查更新', '检查更新'), () => checkVersion(true), { id: 'check-version', disabled: DEMO || updates.busy }), { id: 'software-update' });
 }
 function clearPrefixCache(scope, accountId = '') {

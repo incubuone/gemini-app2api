@@ -3,6 +3,7 @@
 export const productTests = Object.freeze([
   'test/anthropic-contract.test.mjs',
   'test/gemini-api-contract.test.mjs',
+  'test/gateway-account-balance.test.mjs',
   'test/gateway-anthropic-messages.test.mjs',
   'test/gateway-automatic-recovery-core.test.mjs',
   'test/gateway-automatic-recovery-limits.test.mjs',

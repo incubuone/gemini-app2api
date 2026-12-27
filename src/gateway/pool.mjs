@@ -382,6 +382,9 @@ export class AccountPool {
   }
   #selectAccount(choices, { preferredAccountId = null, fallbackPreferredAccountId = null, avoidAccountId = null, preferTierOrder = null, balance = false } = {}) {
     if (!choices.length) return null;
+    // Drop used-up accounts before affinity and tier ranking, so a preferred account or
+    // tier with no quota left cannot hide one that still has some.
+    if (balance && this.#balancer) choices = this.#balancer.usable(choices);
     // Preserve active session / prefix-cache affinity before applying tier preference,
     // unless that pinned account is explicitly being avoided after a failure. The first
     // preference is the primary route (lease / prefix-cache cursor account); the second
@@ -390,7 +393,7 @@ export class AccountPool {
     for (const preferred of [preferredAccountId, fallbackPreferredAccountId]) {
       if (preferred && preferred !== avoidAccountId) {
         const pinned = choices.find(a => a.id === preferred);
-        if (pinned && !(balance && this.#shouldMove(pinned, choices, avoidAccountId, preferTierOrder))) return pinned;
+        if (pinned) return pinned;
       }
     }
     let candidates = choices;
@@ -415,12 +418,6 @@ export class AccountPool {
       return candidates[idx % candidates.length];
     }
     return candidates[this.cursor++ % candidates.length];
-  }
-  // Compare only with accounts of the same tier rank, so balancing never undoes tier conservation.
-  #shouldMove(pinned, choices, avoidAccountId, preferTierOrder) {
-    if (!this.#balancer) return false;
-    const rank = this.#tierRank(pinned, preferTierOrder);
-    return this.#balancer.shouldMove(pinned, choices.filter(a => a.id !== avoidAccountId && this.#tierRank(a, preferTierOrder) === rank));
   }
   selectionHintFor(owner, sessionId, model = "gemini-neon") {
     if (typeof owner !== "string" || !owner || typeof sessionId !== "string" || !sessionId) return null;

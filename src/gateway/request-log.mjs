@@ -106,7 +106,8 @@ export class RequestLogStore {
       while (offset < line.length) {
         offset += fs.writeSync(this.fd, line, offset, line.length - offset);
       }
-      fs.fsyncSync(this.fd);
+      // No fsync: it blocks the event loop on every request. This is history, not state;
+      // a power cut may lose the last lines and loadRecent skips a torn one.
       this.bytes += line.length;
       return true;
     } catch (error) {

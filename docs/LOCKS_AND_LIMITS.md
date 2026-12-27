@@ -51,7 +51,7 @@
 | Session 路由偏好 TTL (`sessionTtlMs`) | 預設 `3,600,000 ms`（1 小時）；範圍 `1,000–86,400,000 ms` | 閒置到期後自動清除路由偏好 |
 | HTTP 續接快取（Request Resumption） | 最多 `min(64, maxSessions)` 筆；單筆回覆上限 `8 MiB`、總快取 `32 MiB`；完成後保留 `60 s` | 超限回 `503 RESUMABLE_REQUEST_CAPACITY` / `RESUMABLE_CACHE_LIMIT` 或 `502 RESUMABLE_OUTPUT_LIMIT`；失敗或未完成回覆立即移除不快取 |
 | 客戶端斷線行為 | 啟用自動恢復與穩定 session 時，單一訂閱者斷線僅解除自身訂閱，不取消底層生成 | 底層工作仍受原請求 deadline 與全局容量約束 |
-| 生成逾時 (`timeoutMs`) | 預設 `180,000 ms`（管理台可設 `1,000–600,000 ms`；`native_search` 上限 `180,000 ms`） | 逾時取消並按輸出狀態回 `504`、零輸出 `GENERATION_FAILED` 或保留可用部分輸出 |
+| 生成逾時 (`timeoutMs`) | 預設 `180,000 ms`（管理台可設 `1,000–1,800,000 ms`；`native_search` 上限 `180,000 ms`） | 逾時取消並按輸出狀態回 `504`、零輸出 `GENERATION_FAILED` 或保留可用部分輸出 |
 | HTTP 請求接收逾時 | `requestTimeout = 30,000 ms`；`headersTimeout = 15,000 ms` | 慢速或不完整 HTTP 請求頭／主體逾時關閉 |
 | HTTP 連線與標頭 | 最多 `128` 條並行 socket、`64` 個 headers；keep-alive 閒置 `5,000 ms` | 連線／HTTP 解析層保護 |
 | 請求主體與 Prompt 大小 | 原始 HTTP JSON 預設上限 `128 MiB`（最高 `256 MiB`）；非圖片正規化資料與完整渲染 UTF-8 prompt 各上限 `4 MiB`（`native_search: true \| "auto"` 預設 `16 KiB`，可由操作者以 `GATEWAY_NATIVE_SEARCH_MAX_PROMPT_BYTES` 在 `16,384–4,194,304` 範圍內調高，無效值啟動即拒絕；`native_youtube: true` 固定 `16 KiB`）；最多 `1,024` 則訊息／input items | 超限回 `400` / `413`（與 `GEMINI_PROMPT_MAX_CHARS` 並存時以較小上限優先觸發）；調高 `GATEWAY_NATIVE_SEARCH_MAX_PROMPT_BYTES` 須留意提示詞注入外洩風險、180 秒逾時與長上下文截斷；另支援可選 `maxPromptBytes`（預設 `0` 關閉），啟用時按原始 UTF-8 HTTP body bytes 檢查並回 `413 PROMPT_SIZE_LIMIT` |
