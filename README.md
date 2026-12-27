@@ -16,9 +16,143 @@ Self-hosted **4-protocol Node.js gateway** (`/v1/*`, `/v1/messages`, `/v1beta/mo
 [![License: MIT](https://img.shields.io/badge/license-MIT-64748B)](LICENSE)
 [![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ShawTim)
 
-**English** · [繁體中文](README.zh.md) · [简体中文](README.zh-CN.md) · [**Live Demo**](https://shawtim.github.io/gemini-app2api/) · [Quick Start](#quick-start) · [Multimodal Hub](#multimodal-hub) · [Connect Client](#connect-your-client) · [Account Privacy](#account-privacy) · [Models & Quota](#quota-consumption) · [API Reference](docs/API_SUPPORT.md) · [Operations](docs/OPERATIONS.md)
+**English** · [繁體中文](README.zh.md) · [简体中文](README.zh-CN.md) · [**Live Demo**](https://shawtim.github.io/gemini-app2api/) · [**拉取与部署**](#deploy) · [Quick Start](#quick-start) · [Multimodal Hub](#multimodal-hub) · [Connect Client](#connect-your-client) · [Account Privacy](#account-privacy) · [Models & Quota](#quota-consumption) · [API Reference](docs/API_SUPPORT.md) · [Operations](docs/OPERATIONS.md)
 
 </div>
+
+> **This is a fork of [ShawTim/gemini-app2api](https://github.com/ShawTim/gemini-app2api).** On top of upstream v1.21.0 it adds quota-aware account balancing (on by default), a persisted request log, verbatim raw blocks for multi-line tool arguments, stream-reset backoff and a 30-minute timeout. The npm extensions in Path A are still the upstream releases and do not include these changes; use [拉取与部署 / Deploy this fork](#deploy) below.
+
+<a id="deploy"></a>
+## 拉取与部署（中文）
+
+两种方式任选一种：**方式 A** 拉现成的 Docker 镜像（推荐，不用下载代码、不用构建）；**方式 B** 不用 Docker，直接运行源码。
+
+需要准备：一个 Google 账号（建议使用专用账号，请先读 [DISCLAIMER.md](DISCLAIMER.md)），以及 Docker（方式 A）或 Node.js 22+ 和 git（方式 B）。
+
+### 方式 A：拉镜像部署（Docker）
+
+**第 1 步：拉镜像**（支持 `linux/amd64` 和 `linux/arm64`）
+
+```bash
+docker pull ghcr.io/incubuone/gemini-app2api:latest
+```
+
+**第 2 步：启动**。管理员密码由你自己定，至少 12 位。
+
+Windows（PowerShell）：
+
+```powershell
+$env:GATEWAY_ADMIN_PASSWORD = '换成你自己的密码（至少12位）'
+docker run -d --name gemini-app2api --init --restart unless-stopped `
+  -p 127.0.0.1:18989:18989 -p 127.0.0.1:18765:18765 `
+  -v gemini-gateway-state:/data `
+  --read-only --cap-drop ALL --security-opt no-new-privileges `
+  --tmpfs /tmp:rw,noexec,nosuid,size=16m `
+  -e GATEWAY_HOST=0.0.0.0 -e GATEWAY_CALLBACK_HOST=0.0.0.0 -e GATEWAY_ALLOW_REMOTE=1 `
+  -e GATEWAY_PUBLIC_ORIGIN=http://127.0.0.1:18989 -e GATEWAY_ADMIN_PASSWORD `
+  -e GATEWAY_RAW_TOOL_BLOCKS=1 -e GATEWAY_EMPTY_RESPONSE_FAILOVER=1 -e GATEWAY_AUTOMATIC_RECOVERY=1 `
+  ghcr.io/incubuone/gemini-app2api:latest
+```
+
+macOS / Linux：
+
+```bash
+read -r -s -p '管理员密码（至少 12 位）: ' GATEWAY_ADMIN_PASSWORD; echo
+export GATEWAY_ADMIN_PASSWORD
+docker run -d --name gemini-app2api --init --restart unless-stopped \
+  -p 127.0.0.1:18989:18989 -p 127.0.0.1:18765:18765 \
+  -v gemini-gateway-state:/data \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+  -e GATEWAY_HOST=0.0.0.0 -e GATEWAY_CALLBACK_HOST=0.0.0.0 -e GATEWAY_ALLOW_REMOTE=1 \
+  -e GATEWAY_PUBLIC_ORIGIN=http://127.0.0.1:18989 -e GATEWAY_ADMIN_PASSWORD \
+  -e GATEWAY_RAW_TOOL_BLOCKS=1 -e GATEWAY_EMPTY_RESPONSE_FAILOVER=1 -e GATEWAY_AUTOMATIC_RECOVERY=1 \
+  ghcr.io/incubuone/gemini-app2api:latest
+```
+
+**第 3 步：添加账号和密钥**
+
+1. 浏览器打开 <http://127.0.0.1:18989/admin/>，输入第 2 步设的密码。
+2. 进入「账户」，点 Google 登录，完成授权。可以添加多个账号，默认按剩余配额自动均衡。
+3. 进入「API 密钥」，新建一个密钥并复制。
+
+**第 4 步：验证**。能列出模型就说明部署成功（PowerShell 里请用 `curl.exe`）：
+
+```bash
+curl http://127.0.0.1:18989/v1/models -H "Authorization: Bearer 你的密钥"
+```
+
+**日常维护**
+
+| 操作 | 命令 |
+|---|---|
+| 查看状态 / 日志 | `docker ps` / `docker logs gemini-app2api` |
+| 停止 / 启动 | `docker stop gemini-app2api` / `docker start gemini-app2api` |
+| 更新到新版本 | `docker pull ghcr.io/incubuone/gemini-app2api:latest`，再 `docker rm -f gemini-app2api`，然后重新执行第 2 步（账号和密钥保存在数据卷里，不会丢） |
+| 彻底删除（含账号和密钥） | `docker rm -f gemini-app2api`，再 `docker volume rm gemini-gateway-state` |
+
+### 方式 B：不用 Docker
+
+```bash
+git clone https://github.com/incubuone/gemini-app2api.git
+cd gemini-app2api
+npm ci --omit=dev --ignore-scripts
+npm start
+```
+
+然后按方式 A 的第 3、4 步操作。只在本机访问时可以不设管理员密码。
+
+Docker 部署默认打开了三个开关，想保持一致，就用下面的命令代替 `npm start`：
+
+```powershell
+# Windows PowerShell
+$env:GATEWAY_RAW_TOOL_BLOCKS='1'; $env:GATEWAY_EMPTY_RESPONSE_FAILOVER='1'; $env:GATEWAY_AUTOMATIC_RECOVERY='1'; npm start
+```
+
+```bash
+# macOS / Linux
+GATEWAY_RAW_TOOL_BLOCKS=1 GATEWAY_EMPTY_RESPONSE_FAILOVER=1 GATEWAY_AUTOMATIC_RECOVERY=1 npm start
+```
+
+更新时执行 `git pull` 和 `npm ci --omit=dev --ignore-scripts`，再重新启动。账号数据保存在用户目录下的 `.gemini-app2api`。
+
+### 想用 Dockerfile 自己构建
+
+仓库里的 [`Dockerfile`](Dockerfile) 和 [`compose.yaml`](compose.yaml) 已经配好，三个开关默认打开：
+
+```bash
+git clone https://github.com/incubuone/gemini-app2api.git
+cd gemini-app2api
+cp .env.example .env    # 编辑 .env，填写 GATEWAY_ADMIN_PASSWORD
+docker compose up -d --build
+```
+
+### 部署在远程服务器上
+
+上面的端口只监听服务器本机，**不要把它们直接暴露到公网**。在自己电脑上建立 SSH 隧道，然后照常打开 <http://127.0.0.1:18989/admin/>：
+
+```bash
+ssh -L 18989:127.0.0.1:18989 -L 18765:127.0.0.1:18765 用户名@服务器地址
+```
+
+如果 Google 登录完停在一个打不开的 `localhost` 页面，把地址栏的完整网址复制下来，粘贴到管理台的登录对话框里。
+
+### 接到客户端
+
+| 协议 | Base URL | 常见客户端 |
+|---|---|---|
+| OpenAI | `http://127.0.0.1:18989/v1` | Codex CLI、Cursor、Cline、OpenAI SDK |
+| Anthropic | `http://127.0.0.1:18989`（不带 `/v1`） | Claude Code、CC Switch |
+| Gemini | `http://127.0.0.1:18989`（不带 `/v1beta`） | Gemini CLI |
+
+模型名：`gemini-neon`、`gemini-carbon`、`gemini-helium`、`gemini-auto`。更多写法见下面的 [Connect Your Client](#connect-your-client)。
+
+### 常见问题
+
+- **`port is already allocated`**：18989 或 18765 已被占用，多半是已经有一个实例在运行。
+- **容器名已存在**：先执行 `docker rm -f gemini-app2api` 再启动。
+
+---
 
 [![Gemini App2API Operations Console — Dark Theme (Click to open Live Interactive Demo)](docs/assets/admin-v2-demo-dark-desktop.png)](https://shawtim.github.io/gemini-app2api/)
 
@@ -38,6 +172,7 @@ Self-hosted **4-protocol Node.js gateway** (`/v1/*`, `/v1/messages`, `/v1beta/mo
 
 ```bash
 # Node.js >= 22 (zero runtime deps, no git clone)
+# Upstream release from npm. For this fork see the deploy steps: #deploy
 npx -y gemini-app2api
 # Then open http://127.0.0.1:18989/admin/ -> Accounts -> + Google sign-in -> API keys -> Create key
 ```
@@ -86,45 +221,7 @@ All 6 standalone extensions run over direct single-account Google OAuth HTTP/2 w
 
 ### Path B — Docker & Source Deployment (Multi-Account Gateway)
 
-**Docker (Pre-built GHCR image — `linux/amd64` & `linux/arm64`, no `git clone`):**
-
-```bash
-read -r -s -p 'Admin password (>= 12 chars): ' GATEWAY_ADMIN_PASSWORD; echo
-export GATEWAY_ADMIN_PASSWORD
-docker run -d --name gemini-app2api --init --restart unless-stopped \
-  -p 127.0.0.1:18989:18989 -p 127.0.0.1:18765:18765 \
-  -v gemini-gateway-state:/data \
-  --read-only --cap-drop ALL --security-opt no-new-privileges \
-  --tmpfs /tmp:rw,noexec,nosuid,size=16m \
-  -e GATEWAY_HOST=0.0.0.0 -e GATEWAY_CALLBACK_HOST=0.0.0.0 -e GATEWAY_ALLOW_REMOTE=1 \
-  -e GATEWAY_PUBLIC_ORIGIN=http://127.0.0.1:18989 -e GATEWAY_ADMIN_PASSWORD \
-  ghcr.io/shawtim/gemini-app2api:latest
-```
-
-<details>
-<summary><strong>Or install globally / build from source (Node.js / Docker Compose)</strong></summary>
-
-```bash
-# Global npm install
-npm i -g gemini-app2api && gemini-app2api
-
-# Or build from source
-git clone https://github.com/ShawTim/gemini-app2api.git && cd gemini-app2api
-npm ci --omit=dev --ignore-scripts
-npm start
-```
-
-Or with Docker Compose:
-
-```bash
-git clone https://github.com/ShawTim/gemini-app2api.git && cd gemini-app2api
-read -r -s -p 'Admin password (>= 12 chars): ' GATEWAY_ADMIN_PASSWORD; echo
-export GATEWAY_ADMIN_PASSWORD && docker compose up -d --build
-```
-
-See [Operations Guide](docs/OPERATIONS.md#docker--linux-loopback-publishing--linux-docker-本機發佈) for custom ports, TLS reverse proxies, and SSH tunneling.
-
-</details>
+Pull the pre-built image or run from source: see **[拉取与部署](#deploy)** at the top of this page (the commands are copy-pasteable). See [Operations Guide](docs/OPERATIONS.md#docker--linux-loopback-publishing--linux-docker-本機發佈) for custom ports, TLS reverse proxies, and SSH tunneling.
 
 <a id="account-privacy"></a>
 <details>

@@ -20,6 +20,8 @@
 
 </div>
 
+> **本仓库是 [ShawTim/gemini-app2api](https://github.com/ShawTim/gemini-app2api) 的 fork。** 在上游 v1.21.0 基础上增加了：按剩余配额均衡多账户（默认开启）、请求日志持久化、多行工具参数用原始代码块传递、流重置退避、30 分钟超时。路线 A 的 npm 扩展仍是上游发布的版本，不含这些改动；要用请走下面的路线 B。
+
 [![Gemini App2API 运维管理台 —— 深色主题（点击打开在线交互演示）](docs/assets/admin-v2-demo-dark-desktop.png)](https://shawtim.github.io/gemini-app2api/)
 
 <p align="center">
@@ -38,6 +40,7 @@
 
 ```bash
 # Node.js >= 22（零生产依赖、免 git clone）
+# 这条命令装的是上游发布版；本 fork 请用下面路线 B 的方式部署
 npx -y gemini-app2api
 # 浏览器打开 http://127.0.0.1:18989/admin/ -> 账户 -> + Google 登录 -> API 密钥 -> 创建密钥
 ```
@@ -86,7 +89,7 @@ claude mcp add gemini-app -- npx -y mcp-gemini-app
 
 ### 路线 B — Docker 与源码部署（多账户网关）
 
-**Docker（GHCR 预构建多架构镜像 `linux/amd64` & `linux/arm64`，免 `git clone`）：**
+**方式一：直接拉现成镜像（不用构建、免 `git clone`；支持 `linux/amd64` 与 `linux/arm64`）**
 
 ```bash
 read -r -s -p '管理员密码（至少 12 位）: ' GATEWAY_ADMIN_PASSWORD; echo
@@ -98,33 +101,58 @@ docker run -d --name gemini-app2api --init --restart unless-stopped \
   --tmpfs /tmp:rw,noexec,nosuid,size=16m \
   -e GATEWAY_HOST=0.0.0.0 -e GATEWAY_CALLBACK_HOST=0.0.0.0 -e GATEWAY_ALLOW_REMOTE=1 \
   -e GATEWAY_PUBLIC_ORIGIN=http://127.0.0.1:18989 -e GATEWAY_ADMIN_PASSWORD \
-  ghcr.io/shawtim/gemini-app2api:latest
+  -e GATEWAY_RAW_TOOL_BLOCKS=1 -e GATEWAY_EMPTY_RESPONSE_FAILOVER=1 -e GATEWAY_AUTOMATIC_RECOVERY=1 \
+  ghcr.io/incubuone/gemini-app2api:latest
 ```
 
-<details>
-<summary><strong>或全局安装／从源码构建启动（Node.js / Docker Compose）</strong></summary>
+Windows PowerShell：
+
+```powershell
+$env:GATEWAY_ADMIN_PASSWORD = '换成你自己的密码（至少12位）'
+docker run -d --name gemini-app2api --init --restart unless-stopped `
+  -p 127.0.0.1:18989:18989 -p 127.0.0.1:18765:18765 `
+  -v gemini-gateway-state:/data `
+  --read-only --cap-drop ALL --security-opt no-new-privileges `
+  --tmpfs /tmp:rw,noexec,nosuid,size=16m `
+  -e GATEWAY_HOST=0.0.0.0 -e GATEWAY_CALLBACK_HOST=0.0.0.0 -e GATEWAY_ALLOW_REMOTE=1 `
+  -e GATEWAY_PUBLIC_ORIGIN=http://127.0.0.1:18989 -e GATEWAY_ADMIN_PASSWORD `
+  -e GATEWAY_RAW_TOOL_BLOCKS=1 -e GATEWAY_EMPTY_RESPONSE_FAILOVER=1 -e GATEWAY_AUTOMATIC_RECOVERY=1 `
+  ghcr.io/incubuone/gemini-app2api:latest
+```
+
+更新时先 `docker pull ghcr.io/incubuone/gemini-app2api:latest`，再 `docker rm -f gemini-app2api`，然后重新执行上面的命令。账号和设置保存在 `gemini-gateway-state` 卷里，不会丢。
+
+**方式二：完全不用 Docker（需要 Node.js 22+）**
 
 ```bash
-# 全局安装
-npm i -g gemini-app2api && gemini-app2api
-
-# 或从源码构建
-git clone https://github.com/ShawTim/gemini-app2api.git && cd gemini-app2api
+git clone https://github.com/incubuone/gemini-app2api.git
+cd gemini-app2api
 npm ci --omit=dev --ignore-scripts
 npm start
 ```
 
-或使用 Docker Compose：
+然后打开 http://127.0.0.1:18989 。Docker 部署默认还打开了三个开关，想保持一致就在 `npm start` 之前设置（也可以写进 `.env`）：
 
 ```bash
-git clone https://github.com/ShawTim/gemini-app2api.git && cd gemini-app2api
+# macOS / Linux
+GATEWAY_RAW_TOOL_BLOCKS=1 GATEWAY_EMPTY_RESPONSE_FAILOVER=1 GATEWAY_AUTOMATIC_RECOVERY=1 npm start
+```
+
+```powershell
+# Windows PowerShell
+$env:GATEWAY_RAW_TOOL_BLOCKS='1'; $env:GATEWAY_EMPTY_RESPONSE_FAILOVER='1'; $env:GATEWAY_AUTOMATIC_RECOVERY='1'; npm start
+```
+
+**方式三：自己构建镜像（`Dockerfile` + `compose.yaml`）**
+
+```bash
+git clone https://github.com/incubuone/gemini-app2api.git
+cd gemini-app2api
 read -r -s -p '管理员密码（至少 12 位）: ' GATEWAY_ADMIN_PASSWORD; echo
 export GATEWAY_ADMIN_PASSWORD && docker compose up -d --build
 ```
 
 自定义端口、TLS 反向代理与远程 SSH 隧道请参见[运维指南](docs/OPERATIONS.md#docker--linux-loopback-publishing--linux-docker-本機發佈)。
-
-</details>
 
 <a id="account-privacy"></a>
 <details>

@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   build-and-deploy:
+    if: github.repository == 'ShawTim/gemini-app2api'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
